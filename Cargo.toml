@@ -1,0 +1,36 @@
+[package]
+workspace = "../.."
+name = "apkaudio-nmos-control"
+version = "0.1.0"
+edition.workspace = true
+
+# THE SIBLING, AND WHY IT IS ONE. `apkaudio-nmos` is discovery-only ON PURPOSE
+# and its module header is a contract saying the Node/Query/Registration APIs are
+# never called. Adding an HTTP client to it would either break that contract or
+# rewrite it, and a crate whose header says one thing while its code does another
+# is the exact defect PLAN-319.01 was carved from. So the controller lives here
+# and the discovery agent goes on being honest. PLAN-319.01 step 1.
+[dependencies]
+# ureq rather than reqwest, for the reason `apkaudio-maclookup` already gives:
+# every caller is a blocking discovery thread, there is no runtime to borrow, and
+# a handful of GETs does not justify pulling tokio into this workspace.
+# `json` for `send_json`: IS-05 stages a JSON PATCH body, and hand-rolling the
+# serialization plus Content-Type is two more places to get it subtly wrong.
+ureq = { version = "2.12", features = ["json"] }
+serde_json = "1"
+
+# THE SUBSCRIPTION HALF. `tungstenite` and not `tokio-tungstenite`, for the same
+# reason `ureq` and not `reqwest`: this is a blocking crate with no runtime, and
+# an IS-04 subscription is one long-lived socket read in one thread rather than
+# a thousand concurrent ones. `default-features = false` keeps the TLS stacks
+# out -- `handshake` is what the client actually needs. See `subscription.rs` on
+# what that costs: `wss://` is not reachable, and the module says so rather than
+# failing at runtime with a transport error nobody can read.
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+
+# The agent half — `registry_agent.rs` reads the Query API and publishes what it
+# holds onto the DataBus, which is what puts a registered Device on the NMOS
+# panel. The crate stays a controller: rumqttc is a PUBLISHER here and nothing
+# in `connection.rs` is reached from it.
+rumqttc = "0.24"
+apkaudio-contracts = { path = "../../contracts/rust" }

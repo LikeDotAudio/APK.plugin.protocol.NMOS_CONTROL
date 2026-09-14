@@ -1,0 +1,120 @@
+// Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
+// MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
+//! Rows built from captured registry JSON. No broker, no network.
+//!
+//! The fixtures are the shapes this bench's own registry actually answers with:
+//! `nmos-cpp` for the node, and `Server:Discovery:NMOS/bridge/` for the device
+//! and its endpoints.
+
+use super::*;
+use serde_json::json;
+
+fn bridge_node() -> Value {
+    json!({
+        "id": "0c5335ac-a6c9-5f4e-89b1-765ab91d252f",
+        "label": "APK:audio:DataBus",
+        "api": {
+            "versions": ["v1.3"],
+            "endpoints": [{ "host": "nmos-bridge", "port": 3218, "protocol": "http" }]
+        }
+    })
+}
+
+fn element_device(id: &str, label: &str) -> Value {
+    json!({
+        "id": id,
+        "label": label,
+        "node_id": "0c5335ac-a6c9-5f4e-89b1-765ab91d252f",
+        "tags": { "apk.audio/origin": ["baremetal"] }
+    })
+}
+
+#[test]
+fn a_registered_device_becomes_one_row_addressed_at_its_node() {
+    let rows = rows_from(
+        &[bridge_node()],
+        &[element_device("dev-1", "APK:audio:HAL_Fader")],
+        &[json!({ "id": "s1", "device_id": "dev-1" })],
+        &[json!({ "id": "r1", "device_id": "dev-1" })],
+    );
+    assert_eq!(rows.len(), 1);
+    let (prefix, fields) = &rows[0];
+    assert_eq!(prefix, "APK.audio/System/Protocols/nmos/Device/nmos-bridge_3218_dev-1");
+    assert_eq!(fields["service"], "APK:audio:HAL_Fader");
+    assert_eq!(fields["role"], "Device");
+    assert_eq!(fields["senders"], "1");
+    assert_eq!(fields["receivers"], "1");
+    assert_eq!(fields["host"], "nmos-bridge");
+    assert_eq!(fields["port"], "3218");
+    assert_eq!(fields["api_versions"], "v1.3");
+    assert_eq!(fields["last_online"], presence::ONLINE_NOW);
+    // Whose row this is — the node that registered it, not a MAC lookup that
+    // a Device has no address to feed.
+    assert_eq!(fields["vendor"], "APK:audio:DataBus");
+}
+
+#[test]
+fn endpoint_counts_are_per_device_and_not_the_registrys_total() {
+    // The failure this guards: counting the collection rather than the rows
+    // belonging to each device puts the mock node's 55 senders on a fader.
+    let rows = rows_from(
+        &[bridge_node()],
+        &[element_device("dev-1", "one"), element_device("dev-2", "two")],
+        &[
+            json!({ "id": "s1", "device_id": "dev-1" }),
+            json!({ "id": "s2", "device_id": "dev-2" }),
+            json!({ "id": "s3", "device_id": "dev-2" }),
+        ],
+        &[],
+    );
+    let counts: BTreeMap<&str, &str> = rows
+        .iter()
+        .map(|(_, f)| (f["service"].as_str(), f["senders"].as_str()))
+        .collect();
+    assert_eq!(counts["one"], "1");
+    assert_eq!(counts["two"], "2");
+    for (_, fields) in &rows {
+        assert_eq!(fields["receivers"], "0", "an absent collection is 0, not blank");
+    }
+}
+
+#[test]
+fn a_device_whose_node_is_missing_is_skipped_rather_than_given_a_blank_address() {
+    // A registry mid-write. A row with no host reads on the panel as a device
+    // that cannot be reached, which is a different and wrong finding.
+    let rows = rows_from(&[], &[element_device("dev-1", "orphan")], &[], &[]);
+    assert!(rows.is_empty());
+}
+
+#[test]
+fn absent_authorization_is_a_question_mark_and_not_a_claim() {
+    let rows = rows_from(&[bridge_node()], &[element_device("dev-1", "x")], &[], &[]);
+    assert_eq!(rows[0].1["api_auth"], "?");
+
+    let mut node = bridge_node();
+    node["api"]["endpoints"][0]["authorization"] = json!(false);
+    let rows = rows_from(&[node], &[element_device("dev-1", "x")], &[], &[]);
+    assert_eq!(rows[0].1["api_auth"], "NONE");
+}
+
+#[test]
+fn every_row_fills_in_every_column_the_publisher_walks() {
+    // A key in DEVICE_KEYS with no field behind it is a column that silently
+    // never publishes, which is how a table comes to have a header and no data.
+    let rows = rows_from(&[bridge_node()], &[element_device("dev-1", "x")], &[], &[]);
+    for key in DEVICE_KEYS {
+        assert!(rows[0].1.contains_key(key), "{key} is walked but never built");
+    }
+}
+
+#[test]
+fn the_query_base_is_the_registrys_query_port_by_default() {
+    // Not 3210. That is Registration, which is write-side and answers no GET
+    // for a collection — pointing this agent at it yields an empty table and a
+    // 404 that reads like an empty registry.
+    if std::env::var("APK_NMOS_QUERY_URL").is_ok() || std::env::var("APK_NMOS_REGISTRY_HOST").is_ok()
+    {
+        return;
+    }
+    assert_eq!(query_base(), "http://127.0.0.1:3211");
+}
