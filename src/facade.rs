@@ -16,7 +16,7 @@
 //!
 //! Every rule below was read out of the suite image this bench is pinned to —
 //! `amwa/nmos-testing@sha256:99a411d…`, the digest in
-//! `APK:DOCKERS/Server:Discovery:NMOS/Docker/Dockerfile` — and not from prose about it.
+//! `APK:PODS/Server:Discovery:NMOS/Docker/Dockerfile` — and not from prose about it.
 //! The plan that asked for this module guessed `GET /x-nmos/controller/questions`
 //! plus a `POST …/answer`, and **the direction is the other way round**:
 //!
