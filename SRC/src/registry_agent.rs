@@ -249,6 +249,15 @@ pub fn run_registry_agent(mqtt_host: &str, mqtt_port: u16) {
                 let seen: HashSet<String> = rows.iter().map(|r| r.prefix.clone()).collect();
 
                 for row in &rows {
+                    // NO PRESENCE HERE, and not by omission (PLAN-3318.01). The
+                    // Devices in this registry are what `Server:Discovery:NMOS/
+                    // bridge` registered for every retained
+                    // `APK.audio/Discovery/+/+` document — so saying them back
+                    // onto `Discovery/` registers a new Device for each, which
+                    // this reads, which says another. Measured 2026-09-17: 325
+                    // documents and a registry growing ~100 Devices a minute
+                    // within three minutes of deploying it. These rows are the
+                    // bench describing itself, not a sighting.
                     let since = arrived.since(&row.prefix, now_secs()).to_string();
                     for key in DEVICE_KEYS {
                         let Some(value) = row.fields.get(key) else { continue };
