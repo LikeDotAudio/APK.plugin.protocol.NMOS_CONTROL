@@ -1,0 +1,40 @@
+# APK:plugin:NMOS_CONTROL — NMOS — the IS-04 registry agent, one container.
+#     COMPOSE_PROFILES=discovery docker compose -f 'APK:PODS/POD:APK/APK:plugin:NMOS_CONTROL/Docker/docker-compose.yml' up -d --build
+# Normally started with the other plugins, by node role (see APK:plugins:Build):
+#     COMPOSE_PROFILES=discovery,l2 docker compose -f 'APK:PODS/POD:APK/APK:plugins:Build/Docker/docker-compose.yml' up -d
+# The image, the capability floor, the broker variables and the healthcheck are
+# the base service in APK:plugins:Build/Docker/plugin-base.yml; this file says
+# only what is THIS plugin's. No bind mounts, so no `bind:` sub-key to carry.
+#
+# SPLIT FROM APK:plugin:NMOS. The browse agent and this one shared a container
+# (`apk-nmos`, two modules) and nothing else: no memory, no socket, no state.
+# They meet in the bus table, where `role` separates their rows.
+# HOST NETWORKING, not for multicast — this agent makes unicast GETs — but
+# because the registry's Query API defaults to 127.0.0.1:3211 (registry_agent.rs
+# `query_base`), which on a bridge would be the container itself. Point it
+# elsewhere with APK_NMOS_REGISTRY_HOST + APK_NMOS_QUERY_PORT. APK_NMOS_QUERY_URL
+# is NOT passed through: `query_base` takes any value it finds, and an unset
+# `${…:-}` would hand it the empty string as the URL.
+
+# ONE PROJECT WITH THE REST (`apk-audio`), so the plugins clump with the node.
+name: apk-audio
+
+services:
+  nmos-control:
+    extends:
+      file: "../../APK:plugins:Build/Docker/plugin-base.yml"
+      service: plugin-host
+    container_name: Plugin-NMOS_CONTROL
+    command: ["apk-nmos-control"]
+    profiles: [discovery]
+    environment:
+      APK_NMOS_REGISTRY_HOST: ${APK_NMOS_REGISTRY_HOST:-127.0.0.1}
+      APK_NMOS_QUERY_PORT: ${APK_NMOS_QUERY_PORT:-3211}
+
+volumes:
+  # LOGGER STORAGE — owned by DATABSE:volume:Log STORAGE, which is up first.
+  apk-audio-logs:
+    name: apk-audio-logs
+    external: true
+  mac-lookup-cache:
+    name: apk-audio-mac-lookup-cache

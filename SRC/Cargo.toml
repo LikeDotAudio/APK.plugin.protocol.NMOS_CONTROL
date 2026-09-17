@@ -1,5 +1,5 @@
 [package]
-workspace = "../.."
+workspace = "../../APK:plugins:Build/SRC"
 name = "apkaudio-nmos-control"
 version = "0.1.0"
 edition.workspace = true
@@ -33,4 +33,4 @@ tungstenite = { version = "0.30", default-features = false, features = ["handsha
 # panel. The crate stays a controller: rumqttc is a PUBLISHER here and nothing
 # in `connection.rs` is reached from it.
 rumqttc = "0.24"
-apkaudio-contracts = { path = "../../contracts/rust" }
+apkaudio-contracts = { path = "../../APK:BareMetal/SRC/contracts/rust" }
