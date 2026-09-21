@@ -1,5 +1,5 @@
 [package]
-workspace = "../../APK:plugins:Build/SRC"
+workspace = "../../../discovery/SRC"
 name = "apkaudio-nmos-control"
 version = "0.1.0"
 edition.workspace = true
@@ -33,8 +33,8 @@ tungstenite = { version = "0.30", default-features = false, features = ["handsha
 # panel. The crate stays a controller: rumqttc is a PUBLISHER here and nothing
 # in `connection.rs` is reached from it.
 rumqttc = "0.24"
-apkaudio-contracts = { path = "../../APK:BareMetal/SRC/contracts/rust" }
+apkaudio-contracts = { path = "../../../BareMetal/SRC/contracts/rust" }
 
 # The container entry point in src/bin/apk-nmos-control.rs. The registry agent
-# left the `apk-nmos` binary when APK:plugin:NMOS_CONTROL became its own stack.
-apk-plugin-runner = { path = "../../APK:plugins:Build/SRC/RUNNER" }
+# left the `apk-nmos` binary when plugin:NMOS_CONTROL became its own stack.
+apk-plugin-runner = { path = "../../../discovery/SRC/RUNNER" }

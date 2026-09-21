@@ -1,9 +1,9 @@
 # APK:plugin:NMOS_CONTROL — NMOS — the IS-04 registry agent, one container.
-#     COMPOSE_PROFILES=discovery docker compose -f 'APK:PODS/POD:APK/APK:plugin:NMOS_CONTROL/Docker/docker-compose.yml' up -d --build
-# Normally started with the other plugins, by node role (see APK:plugins:Build):
-#     COMPOSE_PROFILES=discovery,l2 docker compose -f 'APK:PODS/POD:APK/APK:plugins:Build/Docker/docker-compose.yml' up -d
+#     COMPOSE_PROFILES=discovery docker compose -f 'APK:PODS/POD:APK_THICK/APK:plugin:NMOS_CONTROL/Docker/docker-compose.yml' up -d --build
+# Normally started with the other plugins, by node role (see discovery):
+#     COMPOSE_PROFILES=discovery,l2 docker compose -f 'APK:PODS/POD:APK_THICK/discovery/Docker/docker-compose.yml' up -d
 # The image, the capability floor, the broker variables and the healthcheck are
-# the base service in APK:plugins:Build/Docker/plugin-base.yml; this file says
+# the base service in discovery/Docker/plugin-base.yml; this file says
 # only what is THIS plugin's. No bind mounts, so no `bind:` sub-key to carry.
 #
 # SPLIT FROM APK:plugin:NMOS. The browse agent and this one shared a container
@@ -22,7 +22,7 @@ name: apk-audio
 services:
   nmos-control:
     extends:
-      file: "../../APK:plugins:Build/Docker/plugin-base.yml"
+      file: "../../../discovery/Docker/plugin-base.yml"
       service: plugin-host
     container_name: Plugin-NMOS_CONTROL
     command: ["apk-nmos-control"]
