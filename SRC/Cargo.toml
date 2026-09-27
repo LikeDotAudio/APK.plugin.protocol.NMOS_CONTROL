@@ -36,5 +36,5 @@ rumqttc = "0.24"
 apkaudio-contracts = { path = "../../../BareMetal/SRC/contracts/rust" }
 
 # The container entry point in src/bin/apk-nmos-control.rs. The registry agent
-# left the `apk-nmos` binary when plugin:NMOS_CONTROL became its own stack.
+# left the `apk-nmos` binary when PLUGIN:NMOS_CONTROL became its own stack.
 apk-plugin-runner = { path = "../../../discovery/SRC/RUNNER" }
