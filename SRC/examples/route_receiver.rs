@@ -3,7 +3,7 @@
 //! Stage and activate one IS-05 route, then PROVE it took by reading `/active`.
 //!
 //! An example, not a test: it writes to a device. Point it at the mock node in
-//! `APK:PODS/Server:Discovery:NMOS/`, which exists for exactly this.
+//! `PODS/POD.protocols/PROTOCOL.discovery.NMOS/`, which exists for exactly this.
 //!
 //!     cargo run -p apkaudio-nmos-control --example route_receiver -- \
 //!         http://127.0.0.1:3215 <receiver-id> [sender-id]

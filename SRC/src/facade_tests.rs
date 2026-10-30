@@ -4,7 +4,7 @@
 //!
 //! **Every fixture below is the shape `send_testing_facade_questions` builds**,
 //! read out of `amwa/nmos-testing@sha256:99a411d…` — the digest in
-//! `APK:PODS/Server:Discovery:NMOS/Docker/Dockerfile` — rather than written from a
+//! `PODS/POD.protocols/PROTOCOL.discovery.NMOS/Docker/Dockerfile` — rather than written from a
 //! description of it. `subscription_tests.rs` says at length why that
 //! distinction is the one this crate keeps getting bitten by: a fixture invented
 //! from the same belief as the code confirms the belief and nothing else.

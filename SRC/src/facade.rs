@@ -16,7 +16,7 @@
 //!
 //! Every rule below was read out of the suite image this bench is pinned to —
 //! `amwa/nmos-testing@sha256:99a411d…`, the digest in
-//! `APK:PODS/Server:Discovery:NMOS/Docker/Dockerfile` — and not from prose about it.
+//! `PODS/POD.protocols/PROTOCOL.discovery.NMOS/Docker/Dockerfile` — and not from prose about it.
 //! The plan that asked for this module guessed `GET /x-nmos/controller/questions`
 //! plus a `POST …/answer`, and **the direction is the other way round**:
 //!
@@ -544,7 +544,7 @@ pub fn route(method: &str, path: &str, body: &str) -> (u16, String, Option<Incom
 /// otherwise would tell the suite the wrong address.
 ///
 /// A thread per connection, `Connection: close`, one request per socket: the
-/// same arrangement `Server:Discovery:NMOS/bridge/src/nodeapi.rs` uses and for
+/// same arrangement `PROTOCOL.discovery.NMOS/SRC/bridge/src/nodeapi.rs` uses and for
 /// the same reason — this answers one shape, and an HTTP server crate would be
 /// a dependency bigger than the module.
 ///

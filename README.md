@@ -1,15 +1,102 @@
 # APK:plugin:NMOS_CONTROL
 
-NMOS — the IS-04 registry agent, one container; and the IS-04/IS-05 controller library it lives in.
+NMOS — the IS-04 registry agent, one container; and the IS-04 / IS-05 controller library it lives in.
 
 | | |
 |---|---|
-| **Recipe** | `Docker/docker-compose.yml` — no Dockerfile: it runs a binary from the shared plugin image built by `APK:discovery` |
-| **Source** | `SRC/` (this repository — https://github.com/LikeDotAudio/APK.plugin.protocol.NMOS_CONTROL.git) — `apkaudio-nmos-control`; the container runs bin `apk-nmos-control` (`registry_agent::run_registry_agent`) |
+| **Recipe** | `Docker/docker-compose.yml` — no Dockerfile: it runs a binary from the shared plugin image built by `PODS/POD.THICK/DISCOVERY.Engine/Docker/Dockerfile`, extending `plugin-host` in `DISCOVERY.Engine/Docker/plugin-base.yml` |
+| **Source** | `SRC/` (this repository — https://github.com/LikeDotAudio/APK.plugin.protocol.NMOS_CONTROL.git) — crate `apkaudio-nmos-control`, a member of the `DISCOVERY.Engine/SRC` workspace; bin `apk-nmos-control` |
+| **Container** | `Plugin-NMOS_CONTROL`, command `apk-nmos-control` (`registry_agent::run_registry_agent` under `apk_plugin_runner::main!`) |
 | **Profile** | `discovery` |
-| **Talks to** | the broker, and the registry's Query API (`APK_NMOS_REGISTRY_HOST`:`APK_NMOS_QUERY_PORT`, default `127.0.0.1:3211` — the bench registry in `POD.protocols/PROTOCOL.discovery.NMOS`) |
+| **Network** | host — not for multicast, but so the default Query API `127.0.0.1:3211` is the host's |
+| **Talks to** | the broker, and the registry's IS-04 Query API (`APK_NMOS_QUERY_URL`, else `http://$APK_NMOS_REGISTRY_HOST:$APK_NMOS_QUERY_PORT`, default `http://127.0.0.1:3211` — the bench registry in `PODS/POD.protocols/PROTOCOL.discovery.NMOS`) |
+| **Bus token** | `nmos-control` (its rows go into the `nmos` table) |
 
-Reads what is registered INSIDE IS-04 and publishes one row per Device into the same `nmos` table the browse agent (`APK:plugin:NMOS`) fills, `role` separating the two. It was the second module of the `apk-nmos` container (PLAN-3316.01); the two share nothing in memory, so it is its own container now. Host networking, not for multicast, but so the Query API default of `127.0.0.1` is the host's. Bus token `nmos-control`. `connection.rs` (IS-05) is the write surface and is not reached from the agent.
+## What it does
+
+**The agent** (`src/registry_agent.rs`) reads what is registered *inside*
+IS-04 every 15 s — `nodes`, `devices`, `senders` and `receivers`, all four or
+none — and publishes one row per Device into the same table the mDNS browse
+agent (`APK:plugin:NMOS`) fills. `role = Device` is what separates these rows
+from the browse agent's `Node` / `Query` / `Registration` rows. A Device whose
+node is missing from the same read is skipped; a Device that leaves the
+registry has its whole subtree cleared. A registry that does not answer is
+logged once per transition and the loop goes on. The agent only GETs.
+
+**The library** (`src/lib.rs`, `STATUS = "controller"`):
+
+| Module | What |
+|---|---|
+| `query.rs` | IS-04 Query API v1.3 client. `list()` follows `Link: rel="next"` — a Query response is a page, and there is no single-page entry point |
+| `connection.rs` | IS-05 Connection API v1.1: `stage`, `active`, `stage_and_activate` — the write surface, **not reached from the agent** |
+| `subscription.rs` | IS-04 Query WebSocket subscriptions (plain `ws://`; no TLS stack, so `wss://` is out of reach) |
+| `facade.rs` | the AMWA Testing Façade (`/x-nmos/testquestion`, port 5001) that `IS-04-04` drives a controller through |
+
+## Topics
+
+```
+APK.audio/System/Protocols/nmos/Device/{host}_{port}_{deviceId}/{key}   ← retained, QoS 1, written on change
+  key ∈ service role senders receivers vendor api_versions api_proto api_auth
+        host port addresses last_online online_since
+```
+
+`host`, `port` and `addresses` are the **node's** API endpoint — an IS-04
+Device has no address of its own. No presence is published for these rows, on
+purpose: the registry's Devices are what the bench's NMOS bridge registered
+from `APK.audio/Discovery/+/+`, and saying them back onto `Discovery/` fed a
+loop (measured 2026-09-17, `registry_agent.rs`). The runner publishes the
+retained config at `APK.audio/System/Protocols/nmos-control/config`, the
+`incoming/*` module topics and the self test (`src/self_test.rs`).
+
+## Configuration
+
+The agent reads only the environment above and `MQTT_HOST` / `MQTT_PORT`.
+`SRC/config.ini` (`[nmos-control]`) is compiled in and published as a
+description; none of its keys — `enabled = false`, `query_api`,
+`connection_api` — is read by code.
+
+## Build, run, test
+
+```sh
+# from PODS/POD.THICK/DISCOVERY.Engine/SRC
+cargo test -p apkaudio-nmos-control                     # 47 tests (2026-10-30)
+cargo run -p apkaudio-nmos-control --example walk_registry -- http://127.0.0.1:3211
+cargo run -p apkaudio-nmos-control --example watch_registry -- http://127.0.0.1:3211 /senders 20
+cargo run -p apkaudio-nmos-control --example publish_registry          # the agent alone, by hand
+cargo run -p apkaudio-nmos-control --example route_receiver -- http://127.0.0.1:3215 <receiver-id> [sender-id]
+cargo run -p apkaudio-nmos-control --example answer_the_suite -- 0.0.0.0 5001
+
+COMPOSE_PROFILES=discovery docker compose -f PODS/POD.THICK/PLUGINS/PLUGIN.NMOS_CONTROL/Docker/docker-compose.yml up -d --build
+```
+
+The examples need a registry (or the suite) on the other end; that is why they
+are examples, not tests. `route_receiver` writes to a device — point it at the
+mock node in `PROTOCOL.discovery.NMOS`. `apk-nmos-control` takes no arguments.
+
+`IS-04-04` against this crate, 2026-09-07 (`src/lib.rs`): test_02 – test_05
+Pass, test_01 Disabled (unicast DNS-SD, turned off in the bench's suite config).
+
+## Philosophy
+
+- **A clean 200 is not the whole answer.** A Query response is a page (10 of
+  55 measured); `query::list` follows the links and nothing else reads
+  (`src/lib.rs`, `src/query.rs`).
+- **Never invent a count.** All four collections or none, so a sender count is
+  never from a half-read (`read_all` in `src/registry_agent.rs`).
+- **A frame may not write to hardware — the agent writes nothing to a device.**
+  `connection.rs` is the write surface and only the `route_receiver` example
+  reaches it.
+- **Absence is a fact, cleared rather than stamped.** A Device that leaves the
+  registry leaves the table (`registry_agent.rs`); one with no node is skipped,
+  not given a blank address.
+- **Don't feed your own loop.** No presence for registry rows, after measuring
+  the feedback (`registry_agent.rs`).
+- **Discovery and control stay separate crates**, so each header stays a true
+  contract (`Cargo.toml`, `src/lib.rs`).
+- **Examples, not tests, where a rig is needed** — a test that passes silently
+  when the rig is down is worse than none (`examples/*.rs`).
+- **Blocking and small.** `ureq` and `tungstenite` without a runtime or TLS;
+  `wss://` is stated out of scope (`Cargo.toml`, `src/subscription.rs`).
 
 ---
 

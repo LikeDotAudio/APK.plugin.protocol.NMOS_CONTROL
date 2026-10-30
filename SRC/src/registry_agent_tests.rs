@@ -3,7 +3,7 @@
 //! Rows built from captured registry JSON. No broker, no network.
 //!
 //! The fixtures are the shapes this bench's own registry actually answers with:
-//! `nmos-cpp` for the node, and `Server:Discovery:NMOS/bridge/` for the device
+//! `nmos-cpp` for the node, and `POD.protocols/PROTOCOL.discovery.NMOS/SRC/bridge/` for the device
 //! and its endpoints.
 
 use super::*;

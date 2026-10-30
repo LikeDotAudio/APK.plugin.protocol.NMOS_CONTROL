@@ -10,7 +10,7 @@
 //! crate calls none of the APIs it finds.
 //!
 //! This publishes the other half of the same finding: what is registered
-//! INSIDE IS-04. `Server:Discovery:NMOS/bridge/` turns every element the
+//! INSIDE IS-04. `POD.protocols/PROTOCOL.discovery.NMOS/SRC/bridge/` turns every element the
 //! DataBus carries traffic about into a Device with a Sender and a Receiver and
 //! POSTs it to the Registration API; until this agent existed, nothing read
 //! that back, so the bench's own device catalogue was visible only to a
@@ -250,7 +250,7 @@ pub fn run_registry_agent(mqtt_host: &str, mqtt_port: u16) {
 
                 for row in &rows {
                     // NO PRESENCE HERE, and not by omission (PLAN-3318.01). The
-                    // Devices in this registry are what `Server:Discovery:NMOS/
+                    // Devices in this registry are what `PROTOCOL.discovery.NMOS/SRC/
                     // bridge` registered for every retained
                     // `APK.audio/Discovery/+/+` document — so saying them back
                     // onto `Discovery/` registers a new Device for each, which

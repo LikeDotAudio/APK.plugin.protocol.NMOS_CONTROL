@@ -2,7 +2,7 @@
 // MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
 //! Run the registry agent against a live bench, by hand.
 //!
-//! The orchestrator runs `run_registry_agent` in a thread beside the mDNS one;
+//! The Plugin-NMOS_CONTROL container runs `run_registry_agent` under the runner;
 //! this is the same call with nothing else in the process, for the case where
 //! the question is "does the NMOS tab fill in" and rebuilding the whole
 //! back end to ask it is the slow way round.
