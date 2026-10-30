@@ -2,6 +2,8 @@
 
 NMOS — the IS-04 registry agent, one container; and the IS-04 / IS-05 controller library it lives in.
 
+**Wiki:** [Documentation/README.md](Documentation/README.md) — principles, architecture, delivery.
+
 | | |
 |---|---|
 | **Recipe** | `Docker/docker-compose.yml` — no Dockerfile: it runs a binary from the shared plugin image built by `PODS/POD.THICK/DISCOVERY.Engine/Docker/Dockerfile`, extending `plugin-host` in `DISCOVERY.Engine/Docker/plugin-base.yml` |
@@ -9,7 +11,7 @@ NMOS — the IS-04 registry agent, one container; and the IS-04 / IS-05 controll
 | **Container** | `Plugin-NMOS_CONTROL`, command `apk-nmos-control` (`registry_agent::run_registry_agent` under `apk_plugin_runner::main!`) |
 | **Profile** | `discovery` |
 | **Network** | host — not for multicast, but so the default Query API `127.0.0.1:3211` is the host's |
-| **Talks to** | the broker, and the registry's IS-04 Query API (`APK_NMOS_QUERY_URL`, else `http://$APK_NMOS_REGISTRY_HOST:$APK_NMOS_QUERY_PORT`, default `http://127.0.0.1:3211` — the bench registry in `PODS/POD.protocols/PROTOCOL.discovery.NMOS`) |
+| **Talks to** | the broker, and the registry's IS-04 Query API: `APK_NMOS_QUERY_URL`, else `http://$APK_NMOS_REGISTRY_HOST:$APK_NMOS_QUERY_PORT`, else one found by unicast DNS-SD (`APK_NMOS_DNS_SERVER` + `APK_NMOS_DNS_DOMAIN`, else `/etc/resolv.conf`), else `http://127.0.0.1:3211` — the bench registry in `PODS/POD.protocols/PROTOCOL.discovery.NMOS`; and, for that walk only, a DNS resolver |
 | **Bus token** | `nmos-control` (its rows go into the `nmos` table) |
 
 ## What it does
@@ -50,7 +52,8 @@ retained config at `APK.audio/System/Protocols/nmos-control/config`, the
 
 ## Configuration
 
-The agent reads only the environment above and `MQTT_HOST` / `MQTT_PORT`.
+The agent reads only the environment above and `MQTT_HOST` / `MQTT_PORT`; an
+empty variable counts as unset.
 `SRC/config.ini` (`[nmos-control]`) is compiled in and published as a
 description; none of its keys — `enabled = false`, `query_api`,
 `connection_api` — is read by code.
@@ -59,7 +62,7 @@ description; none of its keys — `enabled = false`, `query_api`,
 
 ```sh
 # from PODS/POD.THICK/DISCOVERY.Engine/SRC
-cargo test -p apkaudio-nmos-control                     # 47 tests (2026-10-30)
+cargo test -p apkaudio-nmos-control                     # 48 tests (2026-10-30)
 cargo run -p apkaudio-nmos-control --example walk_registry -- http://127.0.0.1:3211
 cargo run -p apkaudio-nmos-control --example watch_registry -- http://127.0.0.1:3211 /senders 20
 cargo run -p apkaudio-nmos-control --example publish_registry          # the agent alone, by hand
@@ -75,6 +78,9 @@ mock node in `PROTOCOL.discovery.NMOS`. `apk-nmos-control` takes no arguments.
 
 `IS-04-04` against this crate, 2026-09-07 (`src/lib.rs`): test_02 – test_05
 Pass, test_01 Disabled (unicast DNS-SD, turned off in the bench's suite config).
+Since then the controller can find a registry by unicast DNS-SD
+(`registry_agent::discover_query_base`, over `apkaudio_nmos::unicast`); test_01
+has not been run against it.
 
 ## Philosophy
 
@@ -92,7 +98,10 @@ Pass, test_01 Disabled (unicast DNS-SD, turned off in the bench's suite config).
 - **Don't feed your own loop.** No presence for registry rows, after measuring
   the feedback (`registry_agent.rs`).
 - **Discovery and control stay separate crates**, so each header stays a true
-  contract (`Cargo.toml`, `src/lib.rs`).
+  contract (`Cargo.toml`, `src/lib.rs`): the unicast walk is
+  `apkaudio_nmos::unicast`, and this crate only calls it.
+- **A named registry wins; discovery is the fallback** (`query_base_with`,
+  `LiveNcut::visible`).
 - **Examples, not tests, where a rig is needed** — a test that passes silently
   when the rig is down is worse than none (`examples/*.rs`).
 - **Blocking and small.** `ureq` and `tungstenite` without a runtime or TLS;
