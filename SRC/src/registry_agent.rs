@@ -99,11 +99,14 @@ pub fn query_base() -> String {
 /// [`query_base`] with the discovery step passed in, so the precedence is
 /// testable without a resolver.
 pub fn query_base_with(discover: impl FnOnce() -> Option<String>) -> String {
-    if let Ok(url) = std::env::var("APK_NMOS_QUERY_URL") {
+    // SET-BUT-EMPTY IS UNSET: compose passes `${APK_NMOS_REGISTRY_HOST:-}`, so
+    // a node that names no registry must still reach discovery.
+    let named = |key: &str| std::env::var(key).ok().filter(|v| !v.trim().is_empty());
+    if let Some(url) = named("APK_NMOS_QUERY_URL") {
         return url;
     }
-    let port = std::env::var("APK_NMOS_QUERY_PORT").unwrap_or_else(|_| "3211".to_string());
-    if let Ok(host) = std::env::var("APK_NMOS_REGISTRY_HOST") {
+    let port = named("APK_NMOS_QUERY_PORT").unwrap_or_else(|| "3211".to_string());
+    if let Some(host) = named("APK_NMOS_REGISTRY_HOST") {
         return format!("http://{host}:{port}");
     }
     if let Some(found) = discover() {
@@ -128,9 +131,8 @@ pub fn discover_query_base() -> Option<String> {
         QUERY_SERVICE,
     };
     let timeout = Duration::from_secs(2);
-    let named = std::env::var("APK_NMOS_DNS_SERVER")
-        .ok()
-        .zip(std::env::var("APK_NMOS_DNS_DOMAIN").ok());
+    let set = |key: &str| std::env::var(key).ok().filter(|v| !v.trim().is_empty());
+    let named = set("APK_NMOS_DNS_SERVER").zip(set("APK_NMOS_DNS_DOMAIN"));
     let found = match named {
         Some((server, domain)) => {
             let server = match server.parse() {

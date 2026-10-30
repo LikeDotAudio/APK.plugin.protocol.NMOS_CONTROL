@@ -33,12 +33,17 @@ services:
     # these with docker inspect, so its purpose and endpoint panes keep no list.
     labels:
       audio.apk.purpose: "NMOS IS-04 registry agent"
-      audio.apk.purpose.what: "apk-nmos-control, reading the IS-04 Query API (APK_NMOS_REGISTRY_HOST:APK_NMOS_QUERY_PORT, default the bench registry on 127.0.0.1:3211) and publishing one row per Device into the nmos table under bus token nmos-control."
+      audio.apk.purpose.what: "apk-nmos-control, reading the IS-04 Query API (APK_NMOS_REGISTRY_HOST:APK_NMOS_QUERY_PORT when named, else one found by unicast DNS-SD, else the bench registry on 127.0.0.1:3211) and publishing one row per Device into the nmos table under bus token nmos-control."
       audio.apk.purpose.why: "Browse finds a registry; this reads what is registered in it. Without it the bus knows the registry exists and nothing about the devices and senders inside."
     command: ["apk-nmos-control"]
     profiles: [discovery]
     environment:
-      APK_NMOS_REGISTRY_HOST: ${APK_NMOS_REGISTRY_HOST:-127.0.0.1}
+      # EMPTY UNLESS NAMED (LOOSE-nmos-unicast): a named host wins; with none,
+      # the agent finds a registry by unicast DNS-SD (APK_NMOS_DNS_SERVER +
+      # APK_NMOS_DNS_DOMAIN, else resolv.conf) and falls back to 127.0.0.1.
+      APK_NMOS_REGISTRY_HOST: ${APK_NMOS_REGISTRY_HOST:-}
+      APK_NMOS_DNS_SERVER: ${APK_NMOS_DNS_SERVER:-}
+      APK_NMOS_DNS_DOMAIN: ${APK_NMOS_DNS_DOMAIN:-}
       APK_NMOS_QUERY_PORT: ${APK_NMOS_QUERY_PORT:-3211}
 
 volumes:
