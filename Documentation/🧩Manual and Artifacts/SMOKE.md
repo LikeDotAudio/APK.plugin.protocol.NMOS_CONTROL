@@ -4,7 +4,7 @@ Is `PLUGIN.NMOS_CONTROL` deployed? Written by `.apk.scripts/smoke.py` from the m
 
 ← [Wiki home](../README.md)
 
-**✅ PASS** — 2/2 checks, since 2026-10-30 12:50 EDT
+**✅ PASS** — 2/2 checks, since 2026-10-30 12:51 EDT
 
 | Check | Target | Result | Detail |
 |---|---|---|---|
@@ -13,4 +13,4 @@ Is `PLUGIN.NMOS_CONTROL` deployed? Written by `.apk.scripts/smoke.py` from the m
 
 Re-run: `python3 .apk.scripts/smoke.py PODS/POD.THICK/PLUGINS/PLUGIN.NMOS_CONTROL`
 
-<!-- smoke:sig e6d56ab3f3bd since 2026-10-30 12:50 EDT -->
+<!-- smoke:sig 7a768e088d7f since 2026-10-30 12:51 EDT -->
