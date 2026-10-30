@@ -38,3 +38,9 @@ apkaudio-contracts = { path = "../../../NODE.BareMetal/SRC/contracts/rust" }
 # The container entry point in src/bin/apk-nmos-control.rs. The registry agent
 # left the `apk-nmos` binary when PLUGIN.NMOS_CONTROL became its own stack.
 apk-plugin-runner = { path = "../../../DISCOVERY.Engine/SRC/RUNNER" }
+
+# Unicast DNS-SD (PLAN-975.01): the PTR/SRV/TXT walk lives in the discovery
+# crate (`apkaudio_nmos::unicast`, whose header decides why) and this crate is
+# its caller — the fallback `registry_agent::query_base` and the facade use
+# when nobody named a registry. Discovery only; it opens no HTTP connection.
+apkaudio-nmos = { path = "../../PLUGIN.NMOS/SRC" }

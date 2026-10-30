@@ -360,6 +360,14 @@ impl Ncut for LiveNcut {
     }
 
     fn visible(&self) -> Option<BTreeSet<String>> {
+        // NOBODY NAMED A REGISTRY: find one. The pre-test prose (and `at`) win
+        // whenever they name one — discovery is the fallback, never the
+        // override — but a controller that cannot find a registry on its own
+        // is what IS-04-04 test_01 fails. PLAN-975.01.
+        let unnamed = self.client.lock().ok().is_some_and(|slot| slot.is_none());
+        if unnamed && let Some(base) = crate::registry_agent::discover_query_base() {
+            self.use_registry(&base);
+        }
         let guard = self.client.lock().ok()?;
         let client = guard.as_ref()?;
         let mut ids = BTreeSet::new();

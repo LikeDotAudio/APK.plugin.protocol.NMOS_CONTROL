@@ -116,5 +116,14 @@ fn the_query_base_is_the_registrys_query_port_by_default() {
     {
         return;
     }
-    assert_eq!(query_base(), "http://127.0.0.1:3211");
+    assert_eq!(query_base_with(|| None), "http://127.0.0.1:3211");
+}
+
+#[test]
+fn a_registry_found_by_unicast_dns_sd_is_used_only_when_none_was_named() {
+    if std::env::var("APK_NMOS_QUERY_URL").is_ok() || std::env::var("APK_NMOS_REGISTRY_HOST").is_ok()
+    {
+        return;
+    }
+    assert_eq!(query_base_with(|| Some("http://10.9.8.7:8235".into())), "http://10.9.8.7:8235");
 }

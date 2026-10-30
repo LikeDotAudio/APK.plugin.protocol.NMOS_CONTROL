@@ -82,15 +82,81 @@ fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
-/// Where the Query API is. Environment first, so a container can be pointed at
-/// the registry on its own network without a rebuild.
+/// Where the Query API is.
+///
+/// PRECEDENCE, as `apkaudio_nmos::unicast`'s header states it: a registry this
+/// process was TOLD about always wins, and discovery is a fallback, never an
+/// override.
+///
+///   1. `APK_NMOS_QUERY_URL`;
+///   2. `APK_NMOS_REGISTRY_HOST` (+ `APK_NMOS_QUERY_PORT`, default 3211);
+///   3. unicast DNS-SD — [`discover_query_base`];
+///   4. `http://127.0.0.1:3211`, the bench registry's Query port.
 pub fn query_base() -> String {
+    query_base_with(discover_query_base)
+}
+
+/// [`query_base`] with the discovery step passed in, so the precedence is
+/// testable without a resolver.
+pub fn query_base_with(discover: impl FnOnce() -> Option<String>) -> String {
     if let Ok(url) = std::env::var("APK_NMOS_QUERY_URL") {
         return url;
     }
-    let host = std::env::var("APK_NMOS_REGISTRY_HOST").unwrap_or_else(|_| "127.0.0.1".to_string());
     let port = std::env::var("APK_NMOS_QUERY_PORT").unwrap_or_else(|_| "3211".to_string());
-    format!("http://{host}:{port}")
+    if let Ok(host) = std::env::var("APK_NMOS_REGISTRY_HOST") {
+        return format!("http://{host}:{port}");
+    }
+    if let Some(found) = discover() {
+        return found;
+    }
+    format!("http://127.0.0.1:{port}")
+}
+
+/// Find a Query API by unicast DNS-SD (PLAN-975.01) — what AMWA `IS-04-04
+/// test_01` grades a controller on.
+///
+/// `APK_NMOS_DNS_SERVER` (`host:port`) with `APK_NMOS_DNS_DOMAIN` asks ONE
+/// resolver about ONE domain — the suite's shape: its DNS server sits on
+/// `PORT_BASE + 100` and serves `testsuite.nmos.tv`, which no resolv.conf names.
+/// Otherwise every search domain in `/etc/resolv.conf` is browsed against every
+/// nameserver there. The registry is chosen by BCP-002-01's rule
+/// (`select_registry`: lowest `pri`, `pri >= 100` never), and the answer is the
+/// scheme and authority only, which is what [`crate::query::QueryClient`] wants.
+pub fn discover_query_base() -> Option<String> {
+    use apkaudio_nmos::unicast::{
+        browse, browse_host_domains, host_resolvers, query_api_url, select_registry, Resolver,
+        QUERY_SERVICE,
+    };
+    let timeout = Duration::from_secs(2);
+    let named = std::env::var("APK_NMOS_DNS_SERVER")
+        .ok()
+        .zip(std::env::var("APK_NMOS_DNS_DOMAIN").ok());
+    let found = match named {
+        Some((server, domain)) => {
+            let server = match server.parse() {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("   ⚠️  [NMOS-REGISTRY] APK_NMOS_DNS_SERVER={server} is not host:port — {e}");
+                    return None;
+                }
+            };
+            match browse(&Resolver { server, timeout }, QUERY_SERVICE, &domain) {
+                Ok(found) => found,
+                Err(e) => {
+                    eprintln!("   ⚠️  [NMOS-REGISTRY] unicast DNS-SD in {domain}: {e}");
+                    return None;
+                }
+            }
+        }
+        None => browse_host_domains(QUERY_SERVICE, &host_resolvers(), timeout)
+            .into_iter()
+            .map(|(_, instance)| instance)
+            .collect(),
+    };
+    let chosen = select_registry(&found)?;
+    let base = crate::facade::query_api_url_in(&query_api_url(chosen))?;
+    println!("   🔎 [NMOS-REGISTRY] found {base} by unicast DNS-SD ({})", chosen.name);
+    Some(base)
 }
 
 /// One registered Device, flattened into the fields a discovery row carries.

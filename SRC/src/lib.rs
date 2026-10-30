@@ -43,15 +43,17 @@
 //! answer was computed from a live Query API read — see `facade.rs` on why it
 //! must be, and on what it declines rather than guess.
 //!
-//! **test_01 is the one that did not run, and it is a real gap rather than a
-//! configuration convenience.** It grades whether the controller finds the
-//! registry by unicast DNS-SD, and `conf/UserConfig.py` on this bench turns
-//! DNS-SD off — for a stated reason, that the suite would otherwise grade a
-//! registry it created itself. Nothing here browses DNS-SD in any case: mDNS
-//! discovery is the sibling `apkaudio-nmos`'s job and unicast DNS-SD is
-//! neither crate's. So `controller` is the honest word and it carries an
-//! asterisk: this one is driven to a registry it is told about, and cannot yet
-//! find one on its own.
+//! **test_01 is the one that did not run.** It grades whether the controller
+//! finds the registry by unicast DNS-SD, and `conf/UserConfig.py` on this bench
+//! turns DNS-SD off — for a stated reason, that the suite would otherwise grade
+//! a registry it created itself. The walk itself is the sibling
+//! `apkaudio_nmos::unicast` (discovery stays in the discovery crate), and this
+//! crate is its caller since LOOSE-nmos-unicast:
+//! `registry_agent::discover_query_base` is the fallback both `query_base` and
+//! the facade's `LiveNcut` use when nobody named a registry
+//! (`APK_NMOS_DNS_SERVER` + `APK_NMOS_DNS_DOMAIN` point it at the suite's DNS
+//! server). test_01 stays ungraded until a suite run with DNS-SD on, so
+//! `controller` still carries that asterisk.
 
 pub mod connection;
 pub mod facade;
@@ -64,7 +66,7 @@ pub use registry_agent::run_registry_agent;
 /// Implementation state. Read paths, connection management, the Query
 /// WebSocket subscription and the AMWA testing facade are all real, and
 /// `IS-04-04` has now graded them — four of its five tests Pass and the fifth
-/// is Disabled because it wants unicast DNS-SD, which this crate does not do.
+/// (unicast DNS-SD, wired since LOOSE-nmos-unicast) has not been run.
 /// Deliberately still not the word "complete" — the same discipline
 /// `apkaudio-nmos::STATUS` keeps. PLAN-319.01.
 pub const STATUS: &str = "controller";
