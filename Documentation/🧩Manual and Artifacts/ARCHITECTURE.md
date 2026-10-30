@@ -44,7 +44,7 @@ device), `answer_the_suite`.
 3. Changed fields are published retained under
    `APK.audio/System/Protocols/nmos/Device/{host}_{port}_{deviceId}/{key}` with `role = Device`
    (the mDNS agent in PLUGIN.NMOS fills the same table with `Node`/`Query`/`Registration` rows).
-4. A Device gone from the read has its subtree cleared. A failed read is logged once per transition.
+4. A Device gone from the read has its subtree cleared. A failed read is logged once per transition; after 300 s without an answer (`UNANSWERED_CLEAR_SECS`) every standing row is cleared.
 
 ## Façade flow
 
