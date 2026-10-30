@@ -53,6 +53,19 @@ use std::time::Duration;
 /// How often the registry is re-read. See the header.
 const POLL_SECONDS: u64 = 15;
 
+/// How long rows read from a registry stay on the bus once it stops answering.
+///
+/// Unreachable is dead: the rows are retained, so without this a registry that
+/// went away left its last Devices on the panel for ever, reading as online.
+/// Nothing unverified for five minutes is trusted (the bench's trust TTL), and
+/// a single missed poll is not a departure, so the grace is that TTL.
+const UNANSWERED_CLEAR_SECS: u64 = 300;
+
+/// Whether a registry silent for `silent_for` has had its rows outlive their trust.
+pub(crate) fn rows_outlived(silent_for: Duration) -> bool {
+    silent_for >= Duration::from_secs(UNANSWERED_CLEAR_SECS)
+}
+
 /// The columns a registry row fills in, in the order `families.json` lists them.
 ///
 /// `role` is the constant `"Device"` and that is load-bearing: it is the only
@@ -296,10 +309,13 @@ pub fn run_registry_agent(mqtt_host: &str, mqtt_port: u16) {
     let mut arrived = presence::Presence::new();
     let mut standing: HashSet<String> = HashSet::new();
     let mut reachable: Option<bool> = None;
+    // When the registry last answered — what the rows on the bus are verified by.
+    let mut last_answer = std::time::Instant::now();
 
     loop {
         match read_all(&query) {
             Ok((nodes, devices, senders, receivers)) => {
+                last_answer = std::time::Instant::now();
                 if reachable != Some(true) {
                     println!(
                         "   ✅ [NMOS-REGISTRY] {} node(s), {} device(s), {} sender(s), {} receiver(s)",
@@ -349,17 +365,7 @@ pub fn run_registry_agent(mqtt_host: &str, mqtt_port: u16) {
                 // what every other hunter does — a row that stays behind is a
                 // device the panel says is there.
                 for gone in standing.difference(&seen) {
-                    for key in DEVICE_KEYS.iter().chain([presence::ONLINE_SINCE_KEY].iter()) {
-                        let topic = format!("{gone}/{key}");
-                        published.remove(&topic);
-                        let _ = client.publish(
-                            topic,
-                            rumqttc::QoS::AtLeastOnce,
-                            true,
-                            Vec::new(),
-                        );
-                    }
-                    arrived.forget(gone);
+                    clear_row(&client, &mut published, &mut arrived, gone);
                     println!("   🗑️  [NMOS-REGISTRY] {gone} left the registry");
                 }
                 standing = seen;
@@ -369,10 +375,38 @@ pub fn run_registry_agent(mqtt_host: &str, mqtt_port: u16) {
                     println!("   ⚠️  [NMOS-REGISTRY] {base} not answering — {e}");
                     reachable = Some(false);
                 }
+                // Unreachable is dead. The rows are retained; left alone they
+                // would say these Devices are online for as long as the broker
+                // runs. Past the trust TTL they are cleared like a departure.
+                if !standing.is_empty() && rows_outlived(last_answer.elapsed()) {
+                    for gone in &standing {
+                        clear_row(&client, &mut published, &mut arrived, gone);
+                    }
+                    println!(
+                        "   🗑️  [NMOS-REGISTRY] {base} silent {UNANSWERED_CLEAR_SECS}s — cleared {} row(s)",
+                        standing.len()
+                    );
+                    standing.clear();
+                }
             }
         }
         std::thread::sleep(Duration::from_secs(POLL_SECONDS));
     }
+}
+
+/// Clear one row's whole retained subtree and forget it was ever said.
+fn clear_row(
+    client: &rumqttc::Client,
+    published: &mut HashMap<String, String>,
+    arrived: &mut presence::Presence,
+    prefix: &str,
+) {
+    for key in DEVICE_KEYS.iter().chain([presence::ONLINE_SINCE_KEY].iter()) {
+        let topic = format!("{prefix}/{key}");
+        published.remove(&topic);
+        let _ = client.publish(topic, rumqttc::QoS::AtLeastOnce, true, Vec::new());
+    }
+    arrived.forget(prefix);
 }
 
 fn publish_if_changed(

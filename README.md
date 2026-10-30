@@ -23,7 +23,9 @@ agent (`APK:plugin:NMOS`) fills. `role = Device` is what separates these rows
 from the browse agent's `Node` / `Query` / `Registration` rows. A Device whose
 node is missing from the same read is skipped; a Device that leaves the
 registry has its whole subtree cleared. A registry that does not answer is
-logged once per transition and the loop goes on. The agent only GETs.
+logged once per transition and the loop goes on; once it has been silent for
+300 s (`UNANSWERED_CLEAR_SECS`) every row it gave is cleared too, because
+unreachable is dead. The agent only GETs.
 
 **The library** (`src/lib.rs`, `STATUS = "controller"`):
 

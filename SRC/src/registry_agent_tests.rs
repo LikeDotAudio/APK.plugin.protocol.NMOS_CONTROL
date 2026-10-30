@@ -127,3 +127,12 @@ fn a_registry_found_by_unicast_dns_sd_is_used_only_when_none_was_named() {
     }
     assert_eq!(query_base_with(|| Some("http://10.9.8.7:8235".into())), "http://10.9.8.7:8235");
 }
+
+/// Unreachable is dead: a registry that stops answering must not leave its
+/// retained rows on the bus for ever, and one missed poll is not a departure.
+#[test]
+fn rows_of_a_silent_registry_are_cleared_after_the_trust_ttl() {
+    assert!(!rows_outlived(Duration::from_secs(POLL_SECONDS)));
+    assert!(!rows_outlived(Duration::from_secs(UNANSWERED_CLEAR_SECS - 1)));
+    assert!(rows_outlived(Duration::from_secs(UNANSWERED_CLEAR_SECS)));
+}
