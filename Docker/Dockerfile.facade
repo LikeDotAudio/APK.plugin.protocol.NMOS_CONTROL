@@ -1,0 +1,70 @@
+# PODS/POD.THICK/PLUGINS/PLUGIN.NMOS_CONTROL/Docker/Dockerfile.facade — the controller under test.
+# ONE image, one process: apkaudio-nmos-control Testing Façade, standing in the
+# `nmos` network so the AMWA IS-04-04 Controller suite can POST questions at it.
+# OWNED HERE since the 2026-10-30 audit (it lived in PROTOCOL.discovery.NMOS,
+# which built another repo's crate): the crate, its façade example, this image
+# and the IS-04-04 ratchet (SRC/conformance/is0404.py + baseline) are one thing.
+# PROTOCOL.discovery.NMOS's `nmos-facade` service (profile `conformance`,
+# network `nmos`) builds THIS file; the image stays `apkaudio-nmos-facade:local`,
+# the container `APK-NMOS-Facade`.
+# BUILD CONTEXT = THE CHECKOUT ROOT, for now: the crate is a DISCOVERY.Engine
+# workspace member and now uses apk-plugin-runner's `session` (2026-10-30),
+# which the published SDK tag `sdk-v0.5` does not carry yet. At the next SDK
+# tag this becomes a standalone build of PLUGIN.NMOS_CONTROL/SRC alone (no
+# eight-tree COPY); until then it copies what the engine image copies. The root
+# .dockerignore keeps node_modules and target/ off the wire.
+# WHY THE CONTROLLER IS IN THE NETWORK AT ALL, as a measurement: a façade
+# listening on the HOST at 0.0.0.0:5099 was curl-ed from inside NMOS-Testing at
+# the bridge gateway 172.18.0.1 and TIMED OUT (curl exit 28) — this bench
+# firewall drops bridge→host. Putting it on the host costs a --network host
+# suite run, which collides with the 5000/5001 nmos-testing holds, which costs a
+# relocated CONFIG.PORT_BASE, which costs a second UserConfig.py in a second
+# image. In the network it costs none of those and publishes no new port.
+# NOTHING IS PUBLISHED FOR IT, DELIBERATELY: it exists for the duration of a
+# conformance run and answers a suite that is on this network.
+# `--locked`, AND THE LOCK IS COMMITTED: what ships is the resolved dependency
+# graph, so the graph is a tracked file and the build refuses to move it.
+
+FROM rust:1.94-slim-bookworm AS facade-build
+
+# NOT the default <workspace>/target: cargo puts <target-dir>/*/deps on
+# LD_LIBRARY_PATH before running anything it built, and a workspace under a path
+# containing a colon (that variable's separator) dies with "failed to join paths".
+ENV CARGO_TARGET_DIR=/build/target
+
+WORKDIR /src
+
+# THE SAME TREES THE DISCOVERY ENGINE IMAGE COPIES, AT THE PATHS THEY HAVE IN A
+# CHECKOUT (DISCOVERY.Engine/Docker/Dockerfile): cargo resolves every workspace
+# member's manifest before it builds one package, so the whole member set has to
+# be present, and the relative `path =` dependencies resolve unedited. This used
+# to COPY PODS/POD.THICK/NODE.BareMetal/SRC and build there — a tree with no
+# Cargo.toml since the crate moved to PLUGIN.NMOS_CONTROL, so the facade could
+# not build at all (LOOSE-discovery-nmos-dockerfile-facade).
+COPY ["rust-toolchain.toml", "/src/"]
+COPY ["contracts/rust",   "/src/PODS/POD.THICK/NODE.BareMetal/SRC/contracts/rust"]
+COPY ["contracts/tokens", "/src/PODS/POD.THICK/NODE.BareMetal/SRC/contracts/tokens"]
+COPY ["PODS/POD.THICK/LIBRARY",               "/src/PODS/POD.THICK/LIBRARY"]
+COPY ["PODS/POD.THICK/INSTRUMENTS",           "/src/PODS/POD.THICK/INSTRUMENTS"]
+COPY ["PODS/POD.THICK/DATA/DATA.ESP32/SRC",   "/src/PODS/POD.THICK/DATA/DATA.ESP32/SRC"]
+COPY ["PODS/POD.THICK/DATA/DATA.NETWORK/SRC", "/src/PODS/POD.THICK/DATA/DATA.NETWORK/SRC"]
+COPY ["PODS/POD.THICK/PLUGINS",               "/src/PODS/POD.THICK/PLUGINS"]
+COPY ["PODS/POD.THICK/DISCOVERY.Engine/SRC",  "/src/PODS/POD.THICK/DISCOVERY.Engine/SRC"]
+
+# AN EXAMPLE, NOT A BINARY, and that is the crate's own ruling:
+# examples/answer_the_suite.rs says a test that passes silently when the rig is
+# down is worse than no test, so the end-to-end half of this crate is an example
+# every time.
+RUN cargo build --release --locked -p apkaudio-nmos-control --example answer_the_suite \
+      --manifest-path "PODS/POD.THICK/DISCOVERY.Engine/SRC/Cargo.toml"
+
+FROM debian:bookworm-slim AS facade
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends curl ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=facade-build /build/target/release/examples/answer_the_suite /usr/local/bin/answer-the-suite
+
+# 0.0.0.0, NOT LOOPBACK: the suite POSTs TO this façade, and a façade bound to
+# 127.0.0.1 inside one container is not reachable from another and reads to the
+# operator exactly like a façade that failed to start.
+ENTRYPOINT ["/usr/local/bin/answer-the-suite", "0.0.0.0", "5001"]

@@ -56,6 +56,10 @@ loop (measured 2026-09-17, `registry_agent.rs`). The runner publishes the
 retained config at `APK.audio/System/Protocols/nmos-control/config`, the
 `incoming/*` module topics and the self test (`src/self_test.rs`).
 
+## Conformance (AMWA IS-04-04)
+
+`Docker/Dockerfile.facade` builds the controller-under-test image `apkaudio-nmos-facade:local` (the `answer_the_suite` example on 0.0.0.0:5001); PROTOCOL.discovery.NMOS's `nmos-facade` service (profile `conformance`) runs it next to the AMWA suite. `python3 SRC/conformance/is0404.py [--up] [--set-baseline]` is the ratchet against `SRC/conformance/is0404.baseline.json`.
+
 ## Configuration
 
 The agent reads only the environment above and `MQTT_HOST` / `MQTT_PORT`; an

@@ -47,7 +47,7 @@ use crate::query::QueryClient;
 use apk_plugin_runner::session::Session;
 use apkaudio_contracts::agent_state::AgentReport;
 use apkaudio_contracts::presence;
-use apkaudio_contracts::topics::{self, sanitize_segment};
+use apkaudio_contracts::topics::sanitize_segment;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
@@ -353,13 +353,13 @@ pub(crate) fn rows_from(
         // change or a move to another node is the same row, and two devices on
         // one node are two rows. The node's host and port are FIELDS — the
         // house rule is identity = serial/MAC/stable id, never an address.
-        let Ok(prefix) = topics::protocols("nmos", &["Device", &sanitize_segment(device_id)]) else {
+        let Ok(prefix) = apkaudio_contracts::nmos_rows::device_prefix(&sanitize_segment(device_id)) else {
             // A segment `sanitize_segment` let through and the contract refuses
             // is a row with no address on the bus — skipped, not hand-built.
             continue;
         };
         let legacy = format!("{}_{}_{}", sanitize_segment(&host), port, sanitize_segment(device_id));
-        let legacy_prefix = topics::protocols("nmos", &["Device", &legacy]).ok();
+        let legacy_prefix = apkaudio_contracts::nmos_rows::device_prefix(&legacy).ok();
         out.push(Row { prefix, fields, legacy_prefix });
     }
     out

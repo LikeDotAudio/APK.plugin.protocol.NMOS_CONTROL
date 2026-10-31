@@ -22,14 +22,14 @@ The NMOS controller side: IS-04 Query (paged), IS-04 WebSocket subscriptions, IS
 | Coupling & Cohesion | 3 | All code deps versioned (tag / pinned rev); compose/build reach into DISCOVERY.Engine is the recorded house pattern; the shared `nmos` subtree is partitioned by `role` |
 | Boundary Integrity | 3 | IS-04/IS-05 each behind its own module with typed errors; the session is the runner's and agent functions take a `RowSink`; rows keyed by the device UUID only |
 | Duplication Control | 3 | SDK `sanitize_segment`, `topics::protocols`, runner `Session` (credentials, id, backoff) |
-| Testing & Contracts | 2 | 57 tests incl. the row schema and what is published; the shared `nmos` row schema is not yet in `apkaudio-contracts` (handoff filed) |
+| Testing & Contracts | 3 | 57 tests incl. what is published and the contract's `nmos_rows` schema (shared with PLUGIN.NMOS); the IS-04-04 façade image and ratchet live beside the crate |
 | Change management | 3 | API versions explicit (Query v1.3, Connection v1.1); deps and CI pinned to `sdk-v0.5`; the re-key carries its own cleanup of the old keys |
 Score key: 3 meets the standard · 2 minor gaps · 1 significant gaps · 0 absent / violated.
 
 ## Findings
 1. **Good: a deliberate split from the discovery crate.** [`SRC/Cargo.toml`](../../SRC/Cargo.toml) explains why the controller is not in `apkaudio-nmos` (keeping that crate's "never calls the APIs" contract) and depends on it by pinned git rev rather than a path.
 2. **Good: protocol adapters per spec.** `query.rs` (paging via `Link: rel="next"`), `connection.rs`, `subscription.rs`, `facade.rs` each own one AMWA surface; `connection.rs` is not reachable from the agent, so the running container only GETs.
-3. **Shared mutable table with PLUGIN.NMOS.** Rows go into the same `nmos` table the mDNS browse agent fills, distinguished only by `role = Device`. Each repo now tests its own row (`the_device_row_schema` here, `the_row_is_exactly_the_published_leaves` in PLUGIN.NMOS); the one schema both run is waiting on `apkaudio-contracts` (handoff filed).
+3. **Shared mutable table with PLUGIN.NMOS.** Rows go into the same `nmos` table the mDNS browse agent fills, distinguished only by `role = Device`. Both repos now test against the one schema in `apkaudio_contracts::nmos_rows` (contracts 7763d73b6): kept by design, partitioned by `role`, held by a contract.
 4. **Good: unreachable is dead.** `unanswered_clear_s = 300` clears every row a silent registry gave, and the agent does not echo registry Devices back onto `Discovery/` (feedback loop measured 2026-09-17, README).
 
 The other 2026-10-30 findings (IP in the identity, raw broker client, compose coupling, CI `@main`) are delivered or recorded as kept by design — see [🌍Publishing/DELIVERY.md](../%F0%9F%8C%8DPublishing/DELIVERY.md).

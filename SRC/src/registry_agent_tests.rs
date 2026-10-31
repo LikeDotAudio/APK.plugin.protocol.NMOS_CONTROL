@@ -7,6 +7,7 @@
 //! and its endpoints.
 
 use super::*;
+use apkaudio_contracts::topics;
 use serde_json::json;
 
 fn bridge_node() -> Value {
@@ -182,6 +183,15 @@ fn the_device_row_schema() {
     );
     assert_eq!(rows[0].fields.keys().copied().collect::<HashSet<_>>(), DEVICE_KEYS.into_iter().collect());
     assert_eq!(rows[0].fields["role"], "Device");
+    // THE CONTRACT'S ROW (apkaudio_contracts::nmos_rows, contracts 7763d73b6):
+    // the columns plus the appended `online_since` are exactly the Device
+    // writer's keys, and this row passes row_problems.
+    let mut published: Vec<&str> = DEVICE_KEYS.to_vec();
+    published.push(presence::ONLINE_SINCE_KEY);
+    assert_eq!(published, apkaudio_contracts::nmos_rows::DEVICE_KEYS);
+    assert_eq!(apkaudio_contracts::nmos_rows::writer_of("Device"), Some(apkaudio_contracts::nmos_rows::Writer::Device));
+    assert_eq!(apkaudio_contracts::nmos_rows::row_problems(&rows[0].fields["role"], published.iter().copied()), Vec::<String>::new());
+    assert_eq!(rows[0].prefix, apkaudio_contracts::nmos_rows::device_prefix("dev-1").unwrap());
     for key in DEVICE_KEYS {
         let topic = format!("{}/{key}", rows[0].prefix);
         assert!(matches!(topics::parse(&topic), topics::ParsedTopic::Protocols { .. }), "{topic}");

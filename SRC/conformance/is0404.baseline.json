@@ -1,0 +1,21 @@
+{
+  "_comment": [
+    "The floor for is0404.py, which is its own gate.",
+    "A Pass that stops passing fails the lane. Anything else is",
+    "reported and does not gate -- PLAN-316.01 rules that a",
+    "conformance ceiling set at zero is a lane nobody can turn",
+    "green, and test_01 is Test Disabled on this bench for the",
+    "reason conf/UserConfig.py states. PLAN-975.01 owns changing",
+    "that; when it does, this file is raised rather than argued",
+    "with.",
+    "Written by is0404.py --set-baseline. Do not hand-edit."
+  ],
+  "expect": {
+    "test_01": "Test Disabled",
+    "test_02": "Pass",
+    "test_03": "Pass",
+    "test_04": "Pass",
+    "test_05": "Pass"
+  },
+  "suite": "IS-04-04"
+}
