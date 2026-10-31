@@ -30,7 +30,7 @@ URL of its own.
 
 ## Not automated
 
-* CI: `.github/workflows/ci.yml` calls the SDK's `plugin-ci.yml@sdk-v0.5`; the AMWA suite is run by hand.
+* CI: `.github/workflows/ci.yml` calls the SDK's `plugin-ci.yml@sdk-v0.7`; the AMWA suite is run by hand.
 * A code change reaches the running container only after the plugin image is rebuilt and the stack
   brought up again.
 
@@ -50,3 +50,4 @@ Verified: `cargo test -p apkaudio-nmos-control` 57 passed; `cargo build --all-ta
 
 - **Shared `nmos` row schema adopted** (was IMPROVEMENTS #1, waiting on contracts — delivered by contracts 7763d73b6) — row prefixes are `apkaudio_contracts::nmos_rows::device_prefix`; `the_device_row_schema` now asserts the columns + `online_since` equal `nmos_rows::DEVICE_KEYS`, `writer_of("Device")` is the Device writer and `row_problems` is empty. PLUGIN.NMOS runs the same schema (`the_row_is_a_contract_nmos_row`). `cargo test -p apkaudio-nmos-control` 57 passed.
 - **The IS-04-04 façade image and ratchet live here now** (handoff from PROTOCOL.discovery.NMOS #1) — `Docker/Dockerfile.facade` (image `apkaudio-nmos-facade:local`, entrypoint `answer-the-suite 0.0.0.0 5001`; build context = checkout root) and `SRC/conformance/is0404.py` + `is0404.baseline.json` (unchanged ratchet; finds the rig's compose — PROTOCOL.discovery.NMOS, which keeps the `nmos-facade` service, network `nmos`, profile `conformance`, container `APK-NMOS-Facade` — from the checkout root or `APK_NMOS_COMPOSE`). Verified: `docker build -f PODS/POD.THICK/PLUGINS/PLUGIN.NMOS_CONTROL/Docker/Dockerfile.facade .` succeeds; `is0404.py --help` runs and resolves the compose and baseline. Not run: the suite itself (needs `docker compose up`, forbidden here). Standalone build from `SRC/` alone waits on the next SDK tag (the crate uses the runner's `session`).
+- **SDK tag `sdk-v0.7`** (a023dbd → ec0a92f) — `SRC/Cargo.toml` (runner and contracts) and `.github/workflows/ci.yml` (`plugin-ci.yml@sdk-v0.7`). v0.7 carries the runner's `session`, `unkept` and `docker/plugin-volumes.yml`, so the standalone build the items above waited on now works. Verified 2026-10-31: `git archive HEAD`, extracted alone, `cd SRC && cargo test` 57 passed.
