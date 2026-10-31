@@ -8,11 +8,15 @@
 # network `nmos`) builds THIS file; the image stays `apkaudio-nmos-facade:local`,
 # the container `APK-NMOS-Facade`.
 # BUILD CONTEXT = THE CHECKOUT ROOT, for now: the crate is a DISCOVERY.Engine
-# workspace member and now uses apk-plugin-runner's `session` (2026-10-30),
-# which the published SDK tag `sdk-v0.5` does not carry yet. At the next SDK
-# tag this becomes a standalone build of PLUGIN.NMOS_CONTROL/SRC alone (no
-# eight-tree COPY); until then it copies what the engine image copies. The root
-# .dockerignore keeps node_modules and target/ off the wire.
+# workspace member and builds from the engine's committed lock. The SDK no
+# longer stands in the way (`sdk-v0.7`, pinned in SRC/Cargo.toml, carries
+# `session`), but a standalone build of PLUGIN.NMOS_CONTROL/SRC alone still
+# cannot happen here: its sibling `apkaudio-nmos` is the PRIVATE
+# APK.plugin.protocol.NMOS (by rev), which `docker build` cannot fetch without a
+# token (the APK_DEPS_TOKEN the plugin CI is blocked on), and SRC/Cargo.lock is
+# not committed (.gitignore). Once both are settled this becomes a build of
+# SRC alone (no eight-tree COPY); until then it copies what the engine image
+# copies. The root .dockerignore keeps node_modules and target/ off the wire.
 # WHY THE CONTROLLER IS IN THE NETWORK AT ALL, as a measurement: a façade
 # listening on the HOST at 0.0.0.0:5099 was curl-ed from inside NMOS-Testing at
 # the bridge gateway 172.18.0.1 and TIMED OUT (curl exit 28) — this bench
