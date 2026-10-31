@@ -39,31 +39,90 @@
 //! # Polling, and why that word is used
 //!
 //! IS-04 has a Query WebSocket and this does not use it (PLAN-319.01 step 4),
-//! so this is a poller. `POLL_SECONDS` is the whole latency of the table. It is
+//! so this is a poller. `poll_s` (config.ini) is the whole latency of the table. It is
 //! deliberately slower than the registry's own 12-second registration expiry:
 //! polling faster than the thing being observed changes buys nothing but load.
 
 use crate::query::QueryClient;
+use apkaudio_contracts::agent_state::AgentReport;
 use apkaudio_contracts::presence;
-use apkaudio_contracts::topics::sanitize_segment;
+use apkaudio_contracts::topics::{self, sanitize_segment};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
-/// How often the registry is re-read. See the header.
-const POLL_SECONDS: u64 = 15;
-
-/// How long rows read from a registry stay on the bus once it stops answering.
+/// Every tunable the registry agent reads, from `[nmos-control]` in config.ini
+/// (RP-14: intervals are config, not source).
 ///
-/// Unreachable is dead: the rows are retained, so without this a registry that
-/// went away left its last Devices on the panel for ever, reading as online.
-/// Nothing unverified for five minutes is trusted (the bench's trust TTL), and
-/// a single missed poll is not a departure, so the grace is that TTL.
-const UNANSWERED_CLEAR_SECS: u64 = 300;
+/// * `enabled` — see [`enabled_in`]; missing reads as true.
+/// * `poll` (`poll_s`) — how often the registry is re-read. See the header.
+/// * `unanswered_clear` (`unanswered_clear_s`) — how long rows read from a
+///   registry stay on the bus once it stops answering. Unreachable is dead: the
+///   rows are retained, so without this a registry that went away left its last
+///   Devices on the panel for ever, reading as online. Nothing unverified for
+///   five minutes is trusted (the bench's trust TTL), and a single missed poll
+///   is not a departure, so the shipped grace is that TTL.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Settings {
+    pub enabled: bool,
+    pub poll: Duration,
+    pub unanswered_clear: Duration,
+}
 
-/// Whether a registry silent for `silent_for` has had its rows outlive their trust.
-pub(crate) fn rows_outlived(silent_for: Duration) -> bool {
-    silent_for >= Duration::from_secs(UNANSWERED_CLEAR_SECS)
+impl Settings {
+    /// Parse `[nmos-control]` out of an ini text. A missing or malformed
+    /// interval is NAMED in the error rather than a value guessed.
+    pub fn from_ini(text: &str) -> Result<Settings, String> {
+        let poll_s = whole_secs(text, "poll_s")?;
+        let unanswered_clear_s = whole_secs(text, "unanswered_clear_s")?;
+        if unanswered_clear_s < poll_s {
+            return Err(format!(
+                "unanswered_clear_s = {unanswered_clear_s} is shorter than poll_s = {poll_s}: one missed poll would clear every row"
+            ));
+        }
+        Ok(Settings {
+            enabled: enabled_in(text),
+            poll: Duration::from_secs(poll_s),
+            unanswered_clear: Duration::from_secs(unanswered_clear_s),
+        })
+    }
+
+    /// Whether a registry silent for `silent_for` has had its rows outlive their trust.
+    pub(crate) fn rows_outlived(&self, silent_for: Duration) -> bool {
+        silent_for >= self.unanswered_clear
+    }
+}
+
+/// A key in `[nmos-control]`, as raw text, or `None`.
+fn key_in(ini: &str, wanted: &str) -> Option<String> {
+    let mut in_section = false;
+    for raw in ini.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            in_section = name.trim().eq_ignore_ascii_case(TOKEN);
+            continue;
+        }
+        if in_section
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim() == wanted
+        {
+            return Some(value.trim().to_string());
+        }
+    }
+    None
+}
+
+/// A positive whole number of seconds under `key`, or an error naming it.
+fn whole_secs(ini: &str, key: &str) -> Result<u64, String> {
+    let value = key_in(ini, key).ok_or_else(|| format!("config.ini [{TOKEN}] declares no {key}"))?;
+    match value.parse::<u64>() {
+        Ok(0) => Err(format!("{key} = 0 is not an interval")),
+        Ok(n) => Ok(n),
+        Err(_) => Err(format!("{key} = {value} is not whole seconds")),
+    }
 }
 
 /// The columns a registry row fills in, in the order `families.json` lists them.
@@ -261,12 +320,12 @@ pub(crate) fn rows_from(
         // Keyed by node endpoint AND device, so two devices on one node are two
         // rows and the same device across a restart is the same row. The device
         // id is a v5 UUID derived from the element key, so it is stable.
-        let prefix = format!(
-            "APK.audio/System/Protocols/nmos/Device/{}_{}_{}",
-            sanitize_segment(&host),
-            port,
-            sanitize_segment(device_id),
-        );
+        let segment = format!("{}_{}_{}", sanitize_segment(&host), port, sanitize_segment(device_id));
+        let Ok(prefix) = topics::protocols("nmos", &["Device", &segment]) else {
+            // A segment `sanitize_segment` let through and the contract refuses
+            // is a row with no address on the bus — skipped, not hand-built.
+            continue;
+        };
         out.push((prefix, fields));
     }
     out
@@ -293,26 +352,9 @@ const CONFIG_INI: &str = include_str!("../config.ini");
 /// value but `true`/`yes`/`on`/`1` (any case) reads as disabled, so a typo
 /// errs towards idling where the bus says why, not towards polling unseen.
 pub fn enabled_in(ini: &str) -> bool {
-    let mut in_section = false;
-    for raw in ini.lines() {
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
-            continue;
-        }
-        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            in_section = name.trim().eq_ignore_ascii_case(TOKEN);
-            continue;
-        }
-        if !in_section {
-            continue;
-        }
-        if let Some((key, value)) = line.split_once('=') {
-            if key.trim() == "enabled" {
-                return matches!(value.trim().to_ascii_lowercase().as_str(), "true" | "yes" | "on" | "1");
-            }
-        }
-    }
-    true
+    key_in(ini, "enabled")
+        .map(|value| matches!(value.to_ascii_lowercase().as_str(), "true" | "yes" | "on" | "1"))
+        .unwrap_or(true)
 }
 
 /// The config this process runs with: `APK_PLUGIN_CONFIG` when it names a file
@@ -325,22 +367,46 @@ fn configured_ini() -> String {
         .unwrap_or_else(|| CONFIG_INI.to_string())
 }
 
-/// Say on the bus, retained, what this agent is doing: `incoming/state` with a
-/// word from `agent_state::AGENT_STATES` and `incoming/detail` with one line.
+/// Say on the bus, retained, what this agent is doing, through the contract's
+/// [`AgentReport`] (RP-10): the word, the detail and the interface leaf, at
+/// both `Agent/*` and `incoming/*`, with the contract's retain flag.
 /// Restated on every (re)connect, because a broker that lost its retained
-/// store lost these too, and because the last will leaves `unavailable` there
-/// for the next process to overwrite.
-fn say_state(client: &rumqttc::Client, state: &str, detail: &str) {
-    for (leaf, payload) in [("state", state), ("detail", detail)] {
-        if let Ok((topic, retain)) = apkaudio_contracts::baremetal_io::module_incoming(TOKEN, leaf) {
-            let _ = client.try_publish(topic, rumqttc::QoS::AtLeastOnce, retain, payload.to_string());
-        }
+/// store lost these too, and because the runner's last will leaves
+/// `unavailable` there for the next process to overwrite.
+fn say_state(client: &rumqttc::Client, report: &[(String, Vec<u8>, bool)]) {
+    for (topic, payload, retain) in report {
+        let _ = client.try_publish(topic.clone(), rumqttc::QoS::AtLeastOnce, *retain, payload.clone());
     }
 }
 
+/// What this agent says about itself for `settings` (or for a config that
+/// would not parse), as the contract's publications.
+pub(crate) fn report_for(
+    settings: &Result<Settings, String>,
+    base: &str,
+) -> Vec<(String, Vec<u8>, bool)> {
+    let report = match settings {
+        Ok(s) if s.enabled => AgentReport::listening(
+            TOKEN,
+            &format!("reading the IS-04 Query API at {base} every {}s", s.poll.as_secs()),
+        ),
+        Ok(_) => AgentReport::unavailable(
+            TOKEN,
+            "idle: enabled = false in config.ini [nmos-control]; no registry is read and no Device row is published",
+        ),
+        Err(why) => AgentReport::unavailable(TOKEN, &format!("idle: config.ini is not usable: {why}")),
+    };
+    report.and_then(|r| r.publications()).unwrap_or_else(|e| {
+        eprintln!("⚠️  [NMOS-REGISTRY] agent state not publishable: {e:?}");
+        Vec::new()
+    })
+}
+
 pub fn run_registry_agent(mqtt_host: &str, mqtt_port: u16) {
-    let enabled = enabled_in(&configured_ini());
+    let settings = Settings::from_ini(&configured_ini());
+    let enabled = matches!(&settings, Ok(s) if s.enabled);
     let base = if enabled { query_base() } else { String::new() };
+    let report = report_for(&settings, &base);
     let mut options = rumqttc::MqttOptions::new(
         format!("apkaudio-nmos-registry-{}", std::process::id()),
         mqtt_host,
@@ -351,15 +417,6 @@ pub fn run_registry_agent(mqtt_host: &str, mqtt_port: u16) {
         options.set_credentials(username, password);
     }
     let (client, mut connection) = rumqttc::Client::new(options, 32);
-    let (state, detail) = if enabled {
-        ("listening", format!("reading the IS-04 Query API at {base} every {POLL_SECONDS}s"))
-    } else {
-        (
-            "unavailable",
-            "idle: enabled = false in config.ini [nmos-control]; no registry is read and no Device row is published"
-                .to_string(),
-        )
-    };
     {
         let client = client.clone();
         std::thread::spawn(move || {
@@ -369,7 +426,7 @@ pub fn run_registry_agent(mqtt_host: &str, mqtt_port: u16) {
                 |e| matches!(e, rumqttc::ConnectionError::ConnectionRefused(_)),
                 |event| {
                     if matches!(event, rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_))) {
-                        say_state(&client, state, &detail);
+                        say_state(&client, &report);
                     }
                 },
             );
@@ -379,15 +436,28 @@ pub fn run_registry_agent(mqtt_host: &str, mqtt_port: u16) {
     // DISABLED IDLES, IT DOES NOT RETURN: the runner reads a returned agent as
     // a failed hunter and exits 70, and the restart policy would loop it. No
     // `tick()` either, so the stall watchdog is never armed for an idle agent.
-    if !enabled {
-        println!("💤 [NMOS-REGISTRY] enabled = false in config.ini — idle; reading no registry");
-        loop {
-            std::thread::sleep(Duration::from_secs(3600));
+    let settings = match settings {
+        Ok(s) if s.enabled => s,
+        Ok(_) => {
+            println!("💤 [NMOS-REGISTRY] enabled = false in config.ini — idle; reading no registry");
+            loop {
+                std::thread::sleep(Duration::from_secs(3600));
+            }
         }
-    }
+        Err(why) => {
+            eprintln!("🛑 [NMOS-REGISTRY] {why} — idle; reading no registry");
+            loop {
+                std::thread::sleep(Duration::from_secs(3600));
+            }
+        }
+    };
+    let poll_s = settings.poll.as_secs();
 
-    let query = QueryClient::new(&base);
-    println!("🚀 [NMOS-REGISTRY] reading IS-04 at {base} every {POLL_SECONDS}s");
+    // A registry that accepts the connection and then says nothing must read as
+    // "not answering" on the next pass, not hold this loop past the runner's
+    // stall window: each request is bounded by one poll interval.
+    let query = QueryClient::with_agent(&base, ureq::AgentBuilder::new().timeout(settings.poll).build());
+    println!("🚀 [NMOS-REGISTRY] reading IS-04 at {base} every {poll_s}s");
 
     // What was last published per topic. A registry that has not changed since
     // Tuesday must not narrate itself once every fifteen seconds — the same
@@ -466,19 +536,23 @@ pub fn run_registry_agent(mqtt_host: &str, mqtt_port: u16) {
                 // Unreachable is dead. The rows are retained; left alone they
                 // would say these Devices are online for as long as the broker
                 // runs. Past the trust TTL they are cleared like a departure.
-                if !standing.is_empty() && rows_outlived(last_answer.elapsed()) {
+                if !standing.is_empty() && settings.rows_outlived(last_answer.elapsed()) {
                     for gone in &standing {
                         clear_row(&client, &mut published, &mut arrived, gone);
                     }
                     println!(
-                        "   🗑️  [NMOS-REGISTRY] {base} silent {UNANSWERED_CLEAR_SECS}s — cleared {} row(s)",
+                        "   🗑️  [NMOS-REGISTRY] {base} silent {}s — cleared {} row(s)",
+                        settings.unanswered_clear.as_secs(),
                         standing.len()
                     );
                     standing.clear();
                 }
             }
         }
-        std::thread::sleep(Duration::from_secs(POLL_SECONDS));
+        // RP-09: one tick per poll pass arms the runner's stall watchdog, so a
+        // poller wedged inside a read is restarted rather than left silent.
+        apk_plugin_runner::tick();
+        std::thread::sleep(settings.poll);
     }
 }
 

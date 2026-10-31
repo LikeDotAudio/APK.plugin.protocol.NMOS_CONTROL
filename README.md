@@ -17,14 +17,14 @@ NMOS — the IS-04 registry agent, one container; and the IS-04 / IS-05 controll
 ## What it does
 
 **The agent** (`src/registry_agent.rs`) reads what is registered *inside*
-IS-04 every 15 s — `nodes`, `devices`, `senders` and `receivers`, all four or
+IS-04 every `poll_s` (15 s) — `nodes`, `devices`, `senders` and `receivers`, all four or
 none — and publishes one row per Device into the same table the mDNS browse
 agent (`APK:plugin:NMOS`) fills. `role = Device` is what separates these rows
 from the browse agent's `Node` / `Query` / `Registration` rows. A Device whose
 node is missing from the same read is skipped; a Device that leaves the
 registry has its whole subtree cleared. A registry that does not answer is
 logged once per transition and the loop goes on; once it has been silent for
-300 s (`UNANSWERED_CLEAR_SECS`) every row it gave is cleared too, because
+`unanswered_clear_s` (300 s) every row it gave is cleared too, because
 unreachable is dead. The agent only GETs.
 
 **The library** (`src/lib.rs`, `STATUS = "controller"`):
@@ -57,9 +57,14 @@ retained config at `APK.audio/System/Protocols/nmos-control/config`, the
 The agent reads only the environment above and `MQTT_HOST` / `MQTT_PORT`; an
 empty variable counts as unset.
 `SRC/config.ini` (`[nmos-control]`) is compiled in and published retained;
-its one key, `enabled` (shipped `true`), is obeyed: `false` keeps the
-container up but the agent idles, reads no registry, and says so retained at
-`incoming/state` (`unavailable`) and `incoming/detail`. `APK_PLUGIN_CONFIG`
+its keys are read by `registry_agent::Settings::from_ini`, which names a
+missing or malformed one: `poll_s` (15) and `unanswered_clear_s` (300) are the
+two intervals, and `enabled` (shipped `true`) is obeyed: `false` keeps the
+container up but the agent idles, reads no registry, and says so retained
+through `agent_state::AgentReport` (`unavailable` at `Agent/state` and
+`incoming/state`, with the detail). A config that does not parse idles the
+same way and names the key. The poll loop calls `apk_plugin_runner::tick()`
+once per pass, so a wedged read trips the runner's stall watchdog. `APK_PLUGIN_CONFIG`
 names a file to use instead, for the runner and the agent alike.
 
 ## Build, run, test

@@ -132,9 +132,50 @@ fn a_registry_found_by_unicast_dns_sd_is_used_only_when_none_was_named() {
 /// retained rows on the bus for ever, and one missed poll is not a departure.
 #[test]
 fn rows_of_a_silent_registry_are_cleared_after_the_trust_ttl() {
-    assert!(!rows_outlived(Duration::from_secs(POLL_SECONDS)));
-    assert!(!rows_outlived(Duration::from_secs(UNANSWERED_CLEAR_SECS - 1)));
-    assert!(rows_outlived(Duration::from_secs(UNANSWERED_CLEAR_SECS)));
+    let s = Settings::from_ini(CONFIG_INI).unwrap();
+    assert!(!s.rows_outlived(s.poll));
+    assert!(!s.rows_outlived(s.unanswered_clear - Duration::from_secs(1)));
+    assert!(s.rows_outlived(s.unanswered_clear));
+}
+
+// RP-14: the intervals are config.ini keys, and the shipped values are the
+// ones the wiki states (15 s poll, 300 s trust TTL).
+#[test]
+fn the_shipped_config_names_both_intervals() {
+    let s = Settings::from_ini(CONFIG_INI).unwrap();
+    assert_eq!(s.poll, Duration::from_secs(15));
+    assert_eq!(s.unanswered_clear, Duration::from_secs(300));
+    assert!(s.enabled);
+}
+
+#[test]
+fn a_missing_or_bad_interval_is_named() {
+    assert!(Settings::from_ini("[nmos-control]\nunanswered_clear_s = 300\n").unwrap_err().contains("poll_s"));
+    assert!(Settings::from_ini("[nmos-control]\npoll_s = 15\n").unwrap_err().contains("unanswered_clear_s"));
+    assert!(Settings::from_ini("[nmos-control]\npoll_s = soon\nunanswered_clear_s = 300\n").unwrap_err().contains("poll_s"));
+    assert!(Settings::from_ini("[nmos-control]\npoll_s = 0\nunanswered_clear_s = 300\n").is_err());
+    assert!(Settings::from_ini("[nmos-control]\npoll_s = 60\nunanswered_clear_s = 30\n").is_err());
+    // Another section's keys are not ours.
+    assert!(Settings::from_ini("[other]\npoll_s = 15\nunanswered_clear_s = 300\n").is_err());
+}
+
+// RP-10: the state goes out through AgentReport, so Agent/* AND incoming/* carry
+// the word, the detail and the interface leaf.
+#[test]
+fn state_is_published_through_the_agent_report() {
+    let out = report_for(&Settings::from_ini(CONFIG_INI), "http://registry:3211");
+    let topics: Vec<&str> = out.iter().map(|(t, _, _)| t.as_str()).collect();
+    assert!(topics.contains(&"APK.audio/System/Protocols/nmos-control/Agent/state"));
+    assert!(topics.contains(&"APK.audio/System/Protocols/nmos-control/incoming/state"));
+    assert!(topics.contains(&"APK.audio/System/Protocols/nmos-control/incoming/detail"));
+    let state = out.iter().find(|(t, _, _)| t.ends_with("/incoming/state")).unwrap();
+    assert_eq!(state.1, b"listening".to_vec());
+    assert!(out.iter().all(|(_, _, retain)| *retain));
+
+    let off = report_for(&Settings::from_ini("[nmos-control]\nenabled = false\npoll_s = 15\nunanswered_clear_s = 300\n"), "");
+    assert_eq!(off.iter().find(|(t, _, _)| t.ends_with("/Agent/state")).unwrap().1, b"unavailable".to_vec());
+    let broken = report_for(&Settings::from_ini("[nmos-control]\n"), "");
+    assert_eq!(broken.iter().find(|(t, _, _)| t.ends_with("/Agent/state")).unwrap().1, b"unavailable".to_vec());
 }
 
 // LOOSE-nmos-control-config: the key is obeyed, and the shipped file says true.

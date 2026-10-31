@@ -23,7 +23,7 @@ APK_NMOS_DNS_SERVER=<suite>:<PORT_BASE+100> APK_NMOS_DNS_DOMAIN=testsuite.nmos.t
 | File | Role |
 |---|---|
 | `bin/apk-nmos-control.rs` | `apk_plugin_runner::main!(token = "nmos-control", run = [run_registry_agent])` |
-| `registry_agent.rs` | `query_base` / `discover_query_base`, `read_all`, `rows_from`, the 15 s publish loop |
+| `registry_agent.rs` | `query_base` / `discover_query_base`, `read_all`, `rows_from`, the `poll_s` publish loop (one `tick()` per pass) |
 | `query.rs` | IS-04 Query API v1.3 client; `list` follows `Link: rel="next"` |
 | `connection.rs` | IS-05 Connection API v1.1 (`stage`, `active`, `stage_and_activate`) — the write surface |
 | `subscription.rs` | IS-04 Query WebSocket subscriptions (`ws://` only) |
@@ -39,12 +39,12 @@ device), `answer_the_suite`.
 1. `query_base()` picks the Query API: `APK_NMOS_QUERY_URL` → `APK_NMOS_REGISTRY_HOST:APK_NMOS_QUERY_PORT`
    → `discover_query_base()` (unicast DNS-SD through `apkaudio_nmos::unicast`: `APK_NMOS_DNS_SERVER` +
    `APK_NMOS_DNS_DOMAIN`, else `/etc/resolv.conf`; BCP-002-01 selection) → `http://127.0.0.1:3211`.
-2. Every 15 s `read_all` reads `nodes`, `devices`, `senders`, `receivers`; `rows_from` builds one row
+2. Every `poll_s` (15 s) `read_all` reads `nodes`, `devices`, `senders`, `receivers`; `rows_from` builds one row
    per Device whose node is present.
 3. Changed fields are published retained under
    `APK.audio/System/Protocols/nmos/Device/{host}_{port}_{deviceId}/{key}` with `role = Device`
    (the mDNS agent in PLUGIN.NMOS fills the same table with `Node`/`Query`/`Registration` rows).
-4. A Device gone from the read has its subtree cleared. A failed read is logged once per transition; after 300 s without an answer (`UNANSWERED_CLEAR_SECS`) every standing row is cleared.
+4. A Device gone from the read has its subtree cleared. A failed read is logged once per transition; after `unanswered_clear_s` (300 s) without an answer every standing row is cleared.
 
 ## Façade flow
 

@@ -22,8 +22,8 @@ rules live in the root: [A frame may not write to hardware](../../../../../../Do
 
 * **`enabled` is obeyed, and the container stays up when it is `false`** (owner decision 2026-10-30,
   LOOSE-nmos-control-config). The agent idles rather than returning — the runner reads a returned agent as a
-  failure and exits 70 — and says why retained at `incoming/state` (`unavailable`) + `incoming/detail`
+  failure and exits 70 — and says why retained through `AgentReport` (`unavailable` at `Agent/state` + `incoming/state`, with the detail)
   (`enabled_in`, `run_registry_agent`; [`SRC/config.ini`](../../SRC/config.ini) ships `enabled = true`).
 * **Unreachable is dead, after a grace.** Rows are *retained* (QoS 1). A registry that stops answering
-  keeps its last rows on the bus for up to `UNANSWERED_CLEAR_SECS` (300 s, the trust TTL) so one missed poll
-  is not a departure; then every row is cleared (`rows_outlived`, `clear_row`).
+  keeps its last rows on the bus for up to `unanswered_clear_s` (config.ini, 300 s, the trust TTL) so one missed poll
+  is not a departure; then every row is cleared (`Settings::rows_outlived`, `clear_row`).
