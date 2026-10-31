@@ -56,15 +56,17 @@ retained config at `APK.audio/System/Protocols/nmos-control/config`, the
 
 The agent reads only the environment above and `MQTT_HOST` / `MQTT_PORT`; an
 empty variable counts as unset.
-`SRC/config.ini` (`[nmos-control]`) is compiled in and published as a
-description; none of its keys — `enabled = false`, `query_api`,
-`connection_api` — is read by code.
+`SRC/config.ini` (`[nmos-control]`) is compiled in and published retained;
+its one key, `enabled` (shipped `true`), is obeyed: `false` keeps the
+container up but the agent idles, reads no registry, and says so retained at
+`incoming/state` (`unavailable`) and `incoming/detail`. `APK_PLUGIN_CONFIG`
+names a file to use instead, for the runner and the agent alike.
 
 ## Build, run, test
 
 ```sh
 # from PODS/POD.THICK/DISCOVERY.Engine/SRC
-cargo test -p apkaudio-nmos-control                     # 48 tests (2026-10-30)
+cargo test -p apkaudio-nmos-control                     # 51 tests (2026-10-30)
 cargo run -p apkaudio-nmos-control --example walk_registry -- http://127.0.0.1:3211
 cargo run -p apkaudio-nmos-control --example watch_registry -- http://127.0.0.1:3211 /senders 20
 cargo run -p apkaudio-nmos-control --example publish_registry          # the agent alone, by hand

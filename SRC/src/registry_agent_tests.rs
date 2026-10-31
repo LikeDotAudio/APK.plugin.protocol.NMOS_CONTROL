@@ -136,3 +136,20 @@ fn rows_of_a_silent_registry_are_cleared_after_the_trust_ttl() {
     assert!(!rows_outlived(Duration::from_secs(UNANSWERED_CLEAR_SECS - 1)));
     assert!(rows_outlived(Duration::from_secs(UNANSWERED_CLEAR_SECS)));
 }
+
+// LOOSE-nmos-control-config: the key is obeyed, and the shipped file says true.
+#[test]
+fn the_shipped_config_enables_the_agent() {
+    assert!(enabled_in(CONFIG_INI));
+}
+
+#[test]
+fn enabled_false_disables_and_only_in_its_own_section() {
+    assert!(!enabled_in("[nmos-control]\nenabled = false\n"));
+    assert!(!enabled_in("[NMOS-CONTROL]\nenabled=False\n"));
+    assert!(!enabled_in("[nmos-control]\nenabled = flase\n"));
+    assert!(enabled_in("[nmos-control]\nenabled = TRUE\n"));
+    assert!(enabled_in("[other]\nenabled = false\n[nmos-control]\n"));
+    assert!(enabled_in("# enabled = false\n[nmos-control]\n"));
+    assert!(enabled_in(""));
+}

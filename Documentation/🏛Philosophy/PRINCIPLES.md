@@ -20,9 +20,10 @@ rules live in the root: [A frame may not write to hardware](../../../../../../Do
 
 ## Where the code bends a rule
 
-* **`config.ini` says `enabled = false` and nothing reads it** while the container runs the agent
-  ([`SRC/config.ini`](../../SRC/config.ini)). Whether it flips is the owner's call (LOOSE-nmos-control-config).
+* **`enabled` is obeyed, and the container stays up when it is `false`** (owner decision 2026-10-30,
+  LOOSE-nmos-control-config). The agent idles rather than returning — the runner reads a returned agent as a
+  failure and exits 70 — and says why retained at `incoming/state` (`unavailable`) + `incoming/detail`
+  (`enabled_in`, `run_registry_agent`; [`SRC/config.ini`](../../SRC/config.ini) ships `enabled = true`).
 * **Unreachable is dead, after a grace.** Rows are *retained* (QoS 1). A registry that stops answering
   keeps its last rows on the bus for up to `UNANSWERED_CLEAR_SECS` (300 s, the trust TTL) so one missed poll
   is not a departure; then every row is cleared (`rows_outlived`, `clear_row`).
-* `query_api` and `connection_api` in `config.ini` are descriptions, not inputs.

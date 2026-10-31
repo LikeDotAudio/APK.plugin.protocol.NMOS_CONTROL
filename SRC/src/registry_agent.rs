@@ -277,8 +277,70 @@ pub(crate) fn rows_from(
 /// Never returns. A registry that is not answering is not an error here — the
 /// bench runs without one — so a failed read logs once per transition and the
 /// loop goes on, rather than exiting a thread the orchestrator cannot restart.
+/// The bus token, the `[section]` in `config.ini` and the runner's `token =`.
+const TOKEN: &str = "nmos-control";
+
+/// The crate's `config.ini` as compiled in — the same text the runner publishes
+/// retained at `<topic>/config`, so the key it shows is the key obeyed here.
+const CONFIG_INI: &str = include_str!("../config.ini");
+
+/// `enabled` from the `[nmos-control]` section (LOOSE-nmos-control-config).
+///
+/// THE KEY IS OBEYED, NOT DECORATIVE. It said `false` while the container ran
+/// the agent anyway, because nothing read it. Owner decision 2026-10-30: honour
+/// it, and ship `true`. Missing key or section reads as enabled — a container
+/// started on purpose is wanted unless its config says otherwise — and any
+/// value but `true`/`yes`/`on`/`1` (any case) reads as disabled, so a typo
+/// errs towards idling where the bus says why, not towards polling unseen.
+pub fn enabled_in(ini: &str) -> bool {
+    let mut in_section = false;
+    for raw in ini.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            in_section = name.trim().eq_ignore_ascii_case(TOKEN);
+            continue;
+        }
+        if !in_section {
+            continue;
+        }
+        if let Some((key, value)) = line.split_once('=') {
+            if key.trim() == "enabled" {
+                return matches!(value.trim().to_ascii_lowercase().as_str(), "true" | "yes" | "on" | "1");
+            }
+        }
+    }
+    true
+}
+
+/// The config this process runs with: `APK_PLUGIN_CONFIG` when it names a file
+/// that reads (the runner's own override, so both halves read one file), else
+/// the compiled-in `config.ini`.
+fn configured_ini() -> String {
+    std::env::var("APK_PLUGIN_CONFIG")
+        .ok()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .unwrap_or_else(|| CONFIG_INI.to_string())
+}
+
+/// Say on the bus, retained, what this agent is doing: `incoming/state` with a
+/// word from `agent_state::AGENT_STATES` and `incoming/detail` with one line.
+/// Restated on every (re)connect, because a broker that lost its retained
+/// store lost these too, and because the last will leaves `unavailable` there
+/// for the next process to overwrite.
+fn say_state(client: &rumqttc::Client, state: &str, detail: &str) {
+    for (leaf, payload) in [("state", state), ("detail", detail)] {
+        if let Ok((topic, retain)) = apkaudio_contracts::baremetal_io::module_incoming(TOKEN, leaf) {
+            let _ = client.try_publish(topic, rumqttc::QoS::AtLeastOnce, retain, payload.to_string());
+        }
+    }
+}
+
 pub fn run_registry_agent(mqtt_host: &str, mqtt_port: u16) {
-    let base = query_base();
+    let enabled = enabled_in(&configured_ini());
+    let base = if enabled { query_base() } else { String::new() };
     let mut options = rumqttc::MqttOptions::new(
         format!("apkaudio-nmos-registry-{}", std::process::id()),
         mqtt_host,
@@ -289,14 +351,40 @@ pub fn run_registry_agent(mqtt_host: &str, mqtt_port: u16) {
         options.set_credentials(username, password);
     }
     let (client, mut connection) = rumqttc::Client::new(options, 32);
-    std::thread::spawn(move || {
-        apkaudio_contracts::broker_backoff::drain(
-            "nmos-registry",
-            connection.iter(),
-            |e| matches!(e, rumqttc::ConnectionError::ConnectionRefused(_)),
-            |_| {},
-        );
-    });
+    let (state, detail) = if enabled {
+        ("listening", format!("reading the IS-04 Query API at {base} every {POLL_SECONDS}s"))
+    } else {
+        (
+            "unavailable",
+            "idle: enabled = false in config.ini [nmos-control]; no registry is read and no Device row is published"
+                .to_string(),
+        )
+    };
+    {
+        let client = client.clone();
+        std::thread::spawn(move || {
+            apkaudio_contracts::broker_backoff::drain(
+                "nmos-registry",
+                connection.iter(),
+                |e| matches!(e, rumqttc::ConnectionError::ConnectionRefused(_)),
+                |event| {
+                    if matches!(event, rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_))) {
+                        say_state(&client, state, &detail);
+                    }
+                },
+            );
+        });
+    }
+
+    // DISABLED IDLES, IT DOES NOT RETURN: the runner reads a returned agent as
+    // a failed hunter and exits 70, and the restart policy would loop it. No
+    // `tick()` either, so the stall watchdog is never armed for an idle agent.
+    if !enabled {
+        println!("💤 [NMOS-REGISTRY] enabled = false in config.ini — idle; reading no registry");
+        loop {
+            std::thread::sleep(Duration::from_secs(3600));
+        }
+    }
 
     let query = QueryClient::new(&base);
     println!("🚀 [NMOS-REGISTRY] reading IS-04 at {base} every {POLL_SECONDS}s");
