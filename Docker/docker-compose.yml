@@ -37,6 +37,10 @@ services:
     # WHAT THIS IS, said by the container itself (PLAN-3409.01): DockTor reads
     # these with docker inspect, so its purpose and endpoint panes keep no list.
     labels:
+      # HOW THE DISCOVERY ENGINE RAISES IT (ROAD-3437 step 3A): its launch table
+      # is these two labels, equal to config.ini [nmos-control] raise/serves (check.sh raise-labels).
+      audio.apk.raise: "compose"
+      audio.apk.serves: "nmos-control"
       audio.apk.purpose: "NMOS IS-04 registry agent"
       audio.apk.purpose.what: "apk-nmos-control, reading the IS-04 Query API (APK_NMOS_REGISTRY_HOST:APK_NMOS_QUERY_PORT when named, else one found by unicast DNS-SD, else the bench registry on 127.0.0.1:3211) and publishing one row per Device into the nmos table under bus token nmos-control."
       audio.apk.purpose.why: "Browse finds a registry; this reads what is registered in it. Without it the bus knows the registry exists and nothing about the devices and senders inside."
