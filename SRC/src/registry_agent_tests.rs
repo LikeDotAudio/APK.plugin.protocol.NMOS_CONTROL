@@ -38,8 +38,11 @@ fn a_registered_device_becomes_one_row_addressed_at_its_node() {
         &[json!({ "id": "r1", "device_id": "dev-1" })],
     );
     assert_eq!(rows.len(), 1);
-    let (prefix, fields) = &rows[0];
-    assert_eq!(prefix, "APK.audio/System/Protocols/nmos/Device/nmos-bridge_3218_dev-1");
+    let Row { prefix, fields, legacy_prefix } = &rows[0];
+    // Keyed by the device id ALONE: the node's address is a field.
+    assert_eq!(prefix, "APK.audio/System/Protocols/nmos/Device/dev-1");
+    assert_eq!(legacy_prefix.as_deref(), Some("APK.audio/System/Protocols/nmos/Device/nmos-bridge_3218_dev-1"));
+    assert_eq!(fields["addresses"], "nmos-bridge");
     assert_eq!(fields["service"], "APK:audio:HAL_Fader");
     assert_eq!(fields["role"], "Device");
     assert_eq!(fields["senders"], "1");
@@ -69,11 +72,11 @@ fn endpoint_counts_are_per_device_and_not_the_registrys_total() {
     );
     let counts: BTreeMap<&str, &str> = rows
         .iter()
-        .map(|(_, f)| (f["service"].as_str(), f["senders"].as_str()))
+        .map(|r| (r.fields["service"].as_str(), r.fields["senders"].as_str()))
         .collect();
     assert_eq!(counts["one"], "1");
     assert_eq!(counts["two"], "2");
-    for (_, fields) in &rows {
+    for Row { fields, .. } in &rows {
         assert_eq!(fields["receivers"], "0", "an absent collection is 0, not blank");
     }
 }
@@ -89,12 +92,12 @@ fn a_device_whose_node_is_missing_is_skipped_rather_than_given_a_blank_address()
 #[test]
 fn absent_authorization_is_a_question_mark_and_not_a_claim() {
     let rows = rows_from(&[bridge_node()], &[element_device("dev-1", "x")], &[], &[]);
-    assert_eq!(rows[0].1["api_auth"], "?");
+    assert_eq!(rows[0].fields["api_auth"], "?");
 
     let mut node = bridge_node();
     node["api"]["endpoints"][0]["authorization"] = json!(false);
     let rows = rows_from(&[node], &[element_device("dev-1", "x")], &[], &[]);
-    assert_eq!(rows[0].1["api_auth"], "NONE");
+    assert_eq!(rows[0].fields["api_auth"], "NONE");
 }
 
 #[test]
@@ -103,7 +106,85 @@ fn every_row_fills_in_every_column_the_publisher_walks() {
     // never publishes, which is how a table comes to have a header and no data.
     let rows = rows_from(&[bridge_node()], &[element_device("dev-1", "x")], &[], &[]);
     for key in DEVICE_KEYS {
-        assert!(rows[0].1.contains_key(key), "{key} is walked but never built");
+        assert!(rows[0].fields.contains_key(key), "{key} is walked but never built");
+    }
+}
+
+/// The same device seen through a node whose address changed (DHCP), or
+/// re-registered by another node, is the same row — identity is the IS-04
+/// device id, never the node's host (audit 2026-10-30).
+#[test]
+fn a_node_address_change_does_not_rekey_the_device() {
+    let mut moved = bridge_node();
+    moved["api"]["endpoints"] = json!([
+        { "host": "10.0.0.9", "port": 3300, "protocol": "http" },
+        { "host": "fd00::9", "port": 3300, "protocol": "http" },
+        { "host": "10.0.0.9", "port": 3301, "protocol": "https" }
+    ]);
+    let before = rows_from(&[bridge_node()], &[element_device("dev-1", "x")], &[], &[]);
+    let after = rows_from(&[moved], &[element_device("dev-1", "x")], &[], &[]);
+    assert_eq!(before[0].prefix, after[0].prefix);
+    assert_eq!(after[0].fields["host"], "10.0.0.9");
+    assert_eq!(after[0].fields["port"], "3300");
+    // Every endpoint host the node offers, once each.
+    assert_eq!(after[0].fields["addresses"], "10.0.0.9, fd00::9");
+}
+
+/// What the agent's publishing functions actually put on the bus.
+#[derive(Default)]
+struct Recorder(std::cell::RefCell<Vec<(String, Vec<u8>)>>);
+impl RowSink for Recorder {
+    fn keep(&self, topic: &str, payload: &[u8]) {
+        self.0.borrow_mut().push((topic.to_string(), payload.to_vec()));
+    }
+}
+
+/// THE ROW AS PUBLISHED: retained on change only, and a departure (or a
+/// pre-audit key) deletes exactly the subtree — every DEVICE_KEYS leaf plus
+/// `online_since`, nothing else.
+#[test]
+fn rows_are_kept_on_change_and_cleared_whole() {
+    let sink = Recorder::default();
+    let mut published = HashMap::new();
+    let mut arrived = presence::Presence::new();
+    let p = "APK.audio/System/Protocols/nmos/Device/dev-1";
+    publish_if_changed(&sink, &mut published, &format!("{p}/role"), "Device");
+    publish_if_changed(&sink, &mut published, &format!("{p}/role"), "Device");
+    assert_eq!(sink.0.borrow().as_slice(), &[(format!("{p}/role"), b"Device".to_vec())]);
+
+    sink.0.borrow_mut().clear();
+    clear_row(&sink, &mut published, &mut arrived, p);
+    let mut expected: Vec<String> = DEVICE_KEYS.iter().map(|k| format!("{p}/{k}")).collect();
+    expected.push(format!("{p}/{}", presence::ONLINE_SINCE_KEY));
+    let cleared: Vec<String> = sink.0.borrow().iter().map(|(t, v)| {
+        assert!(v.is_empty(), "a clear is the empty retained payload");
+        t.clone()
+    }).collect();
+    assert_eq!(cleared, expected);
+    assert!(published.is_empty(), "a cleared row is forgotten, so it would be said again");
+
+    sink.0.borrow_mut().clear();
+    forget_legacy(&sink, "APK.audio/System/Protocols/nmos/Device/nmos-bridge_3218_dev-1");
+    assert_eq!(sink.0.borrow().len(), expected.len());
+    assert!(sink.0.borrow().iter().all(|(t, v)| t.contains("nmos-bridge_3218_dev-1/") && v.is_empty()));
+}
+
+/// The row schema the shell NMOS panel and the mDNS rows share: every
+/// topic parses as the contract's Protocols family, and `role` is `Device`
+/// (the only field telling these rows from PLUGIN.NMOS's Node/Query/
+/// Registration/System rows in the same table).
+#[test]
+fn the_device_row_schema() {
+    let rows = rows_from(&[bridge_node()], &[element_device("dev-1", "x")], &[], &[]);
+    assert_eq!(
+        DEVICE_KEYS,
+        ["service", "role", "senders", "receivers", "vendor", "api_versions", "api_proto", "api_auth", "host", "port", "addresses", "last_online"]
+    );
+    assert_eq!(rows[0].fields.keys().copied().collect::<HashSet<_>>(), DEVICE_KEYS.into_iter().collect());
+    assert_eq!(rows[0].fields["role"], "Device");
+    for key in DEVICE_KEYS {
+        let topic = format!("{}/{key}", rows[0].prefix);
+        assert!(matches!(topics::parse(&topic), topics::ParsedTopic::Protocols { .. }), "{topic}");
     }
 }
 

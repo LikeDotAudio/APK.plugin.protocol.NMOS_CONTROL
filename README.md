@@ -39,13 +39,17 @@ unreachable is dead. The agent only GETs.
 ## Topics
 
 ```
-APK.audio/System/Protocols/nmos/Device/{host}_{port}_{deviceId}/{key}   ← retained, QoS 1, written on change
+APK.audio/System/Protocols/nmos/Device/{deviceId}/{key}   ← retained, QoS 1, written on change
   key ∈ service role senders receivers vendor api_versions api_proto api_auth
         host port addresses last_online online_since
 ```
 
-`host`, `port` and `addresses` are the **node's** API endpoint — an IS-04
-Device has no address of its own. No presence is published for these rows, on
+The key is the IS-04 device id alone (a stable v5 UUID): `host`, `port` and
+`addresses` (every endpoint host the node offers) are the **node's** API
+endpoint — an IS-04 Device has no address of its own, and an address is never
+an identity. Builds before 2026-10-30 keyed rows `{host}_{port}_{deviceId}`;
+the agent deletes that retained subtree once per process for every Device it
+reads (`forget_legacy`). No presence is published for these rows, on
 purpose: the registry's Devices are what the bench's NMOS bridge registered
 from `APK.audio/Discovery/+/+`, and saying them back onto `Discovery/` fed a
 loop (measured 2026-09-17, `registry_agent.rs`). The runner publishes the
@@ -71,7 +75,7 @@ names a file to use instead, for the runner and the agent alike.
 
 ```sh
 # from PODS/POD.THICK/DISCOVERY.Engine/SRC
-cargo test -p apkaudio-nmos-control                     # 51 tests (2026-10-30)
+cargo test -p apkaudio-nmos-control                     # 57 tests (2026-10-30)
 cargo run -p apkaudio-nmos-control --example walk_registry -- http://127.0.0.1:3211
 cargo run -p apkaudio-nmos-control --example watch_registry -- http://127.0.0.1:3211 /senders 20
 cargo run -p apkaudio-nmos-control --example publish_registry          # the agent alone, by hand

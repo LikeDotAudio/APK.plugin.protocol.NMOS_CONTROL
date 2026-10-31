@@ -42,8 +42,12 @@ device), `answer_the_suite`.
 2. Every `poll_s` (15 s) `read_all` reads `nodes`, `devices`, `senders`, `receivers`; `rows_from` builds one row
    per Device whose node is present.
 3. Changed fields are published retained under
-   `APK.audio/System/Protocols/nmos/Device/{host}_{port}_{deviceId}/{key}` with `role = Device`
+   `APK.audio/System/Protocols/nmos/Device/{deviceId}/{key}` with `role = Device`
    (the mDNS agent in PLUGIN.NMOS fills the same table with `Node`/`Query`/`Registration` rows).
+   The pre-2026-10-30 key `{host}_{port}_{deviceId}` is deleted once per process (`forget_legacy`).
+   Publishing goes through the `RowSink` trait (`keep(topic, payload)`, retained QoS 1), implemented
+   for the runner `Session`'s client — so no agent function takes a broker client, and the tests
+   record exactly what is published.
 4. A Device gone from the read has its subtree cleared. A failed read is logged once per transition; after `unanswered_clear_s` (300 s) without an answer every standing row is cleared.
 
 ## Façade flow

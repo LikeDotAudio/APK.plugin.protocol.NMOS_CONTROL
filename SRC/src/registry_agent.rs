@@ -44,6 +44,7 @@
 //! polling faster than the thing being observed changes buys nothing but load.
 
 use crate::query::QueryClient;
+use apk_plugin_runner::session::Session;
 use apkaudio_contracts::agent_state::AgentReport;
 use apkaudio_contracts::presence;
 use apkaudio_contracts::topics::{self, sanitize_segment};
@@ -234,10 +235,30 @@ pub fn discover_query_base() -> Option<String> {
 }
 
 /// One registered Device, flattened into the fields a discovery row carries.
-struct Row {
-    /// The retained topic prefix this row's fields hang under.
-    prefix: String,
-    fields: BTreeMap<&'static str, String>,
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Row {
+    /// The retained topic prefix this row's fields hang under:
+    /// `…/nmos/Device/{deviceId}`.
+    pub(crate) prefix: String,
+    pub(crate) fields: BTreeMap<&'static str, String>,
+    /// Where builds before the 2026-10-30 audit kept the same Device —
+    /// `…/Device/{host}_{port}_{deviceId}`. Cleared once per process so the
+    /// re-key leaves no retained ghost.
+    pub(crate) legacy_prefix: Option<String>,
+}
+
+/// Where the agent's retained statements go. The agent's functions take this,
+/// not a broker client, so the MQTT session stays the runner's and the
+/// publishing rules are testable with a recorder.
+pub(crate) trait RowSink {
+    /// Say `payload` at `topic`, RETAINED (QoS 1). An empty payload deletes.
+    fn keep(&self, topic: &str, payload: &[u8]);
+}
+
+impl RowSink for rumqttc::Client {
+    fn keep(&self, topic: &str, payload: &[u8]) {
+        let _ = self.publish(topic.to_string(), rumqttc::QoS::AtLeastOnce, true, payload.to_vec());
+    }
 }
 
 /// Turn one read of the registry into the rows to publish.
@@ -249,7 +270,7 @@ pub(crate) fn rows_from(
     devices: &[Value],
     senders: &[Value],
     receivers: &[Value],
-) -> Vec<(String, BTreeMap<&'static str, String>)> {
+) -> Vec<Row> {
     let by_id: HashMap<&str, &Value> =
         nodes.iter().filter_map(|n| Some((n["id"].as_str()?, n))).collect();
 
@@ -274,6 +295,16 @@ pub(crate) fn rows_from(
             continue;
         };
         let endpoint = &node["api"]["endpoints"][0];
+        // Every endpoint host the node offers, not just the first: `addresses`
+        // is how to reach it, `host` is the one this row's other fields describe.
+        let mut addresses: Vec<String> = Vec::new();
+        for e in node["api"]["endpoints"].as_array().into_iter().flatten() {
+            if let Some(h) = e["host"].as_str().filter(|h| !h.is_empty())
+                && !addresses.iter().any(|a| a == h)
+            {
+                addresses.push(h.to_string());
+            }
+        }
         let host = endpoint["host"].as_str().unwrap_or_default().to_string();
         let port = endpoint["port"].as_u64().map(|p| p.to_string()).unwrap_or_default();
         if host.is_empty() || port.is_empty() {
@@ -314,19 +345,22 @@ pub(crate) fn rows_from(
         );
         fields.insert("host", host.clone());
         fields.insert("port", port.clone());
-        fields.insert("addresses", host.clone());
+        fields.insert("addresses", addresses.join(", "));
         fields.insert("last_online", presence::ONLINE_NOW.to_string());
 
-        // Keyed by node endpoint AND device, so two devices on one node are two
-        // rows and the same device across a restart is the same row. The device
-        // id is a v5 UUID derived from the element key, so it is stable.
-        let segment = format!("{}_{}_{}", sanitize_segment(&host), port, sanitize_segment(device_id));
-        let Ok(prefix) = topics::protocols("nmos", &["Device", &segment]) else {
+        // IDENTITY IS THE DEVICE ID ALONE (audit 2026-10-30): a v5 UUID derived
+        // from the element key, so the same device across a restart, a DHCP
+        // change or a move to another node is the same row, and two devices on
+        // one node are two rows. The node's host and port are FIELDS — the
+        // house rule is identity = serial/MAC/stable id, never an address.
+        let Ok(prefix) = topics::protocols("nmos", &["Device", &sanitize_segment(device_id)]) else {
             // A segment `sanitize_segment` let through and the contract refuses
             // is a row with no address on the bus — skipped, not hand-built.
             continue;
         };
-        out.push((prefix, fields));
+        let legacy = format!("{}_{}_{}", sanitize_segment(&host), port, sanitize_segment(device_id));
+        let legacy_prefix = topics::protocols("nmos", &["Device", &legacy]).ok();
+        out.push(Row { prefix, fields, legacy_prefix });
     }
     out
 }
@@ -374,6 +408,7 @@ fn configured_ini() -> String {
 /// store lost these too, and because the runner's last will leaves
 /// `unavailable` there for the next process to overwrite.
 fn say_state(client: &rumqttc::Client, report: &[(String, Vec<u8>, bool)]) {
+    // On the drain thread (ConnAck), so never a waiting publish.
     for (topic, payload, retain) in report {
         let _ = client.try_publish(topic.clone(), rumqttc::QoS::AtLeastOnce, *retain, payload.clone());
     }
@@ -407,31 +442,24 @@ pub fn run_registry_agent(mqtt_host: &str, mqtt_port: u16) {
     let enabled = matches!(&settings, Ok(s) if s.enabled);
     let base = if enabled { query_base() } else { String::new() };
     let report = report_for(&settings, &base);
-    let mut options = rumqttc::MqttOptions::new(
-        format!("apkaudio-nmos-registry-{}", std::process::id()),
-        mqtt_host,
-        mqtt_port,
-    );
-    options.set_keep_alive(Duration::from_secs(30));
-    if let Some((username, password)) = apkaudio_contracts::broker_auth::credentials() {
-        options.set_credentials(username, password);
-    }
-    let (client, mut connection) = rumqttc::Client::new(options, 32);
-    {
-        let client = client.clone();
-        std::thread::spawn(move || {
-            apkaudio_contracts::broker_backoff::drain(
-                "nmos-registry",
-                connection.iter(),
-                |e| matches!(e, rumqttc::ConnectionError::ConnectionRefused(_)),
-                |event| {
-                    if matches!(event, rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_))) {
-                        say_state(&client, &report);
-                    }
-                },
-            );
-        });
-    }
+    // The session is the runner's (audit 2026-10-30): client id unique per node
+    // and process, credentials, keep-alive, backoff-paced drain. The agent state
+    // is restated on every ConnAck, from the drain thread.
+    let client = {
+        let slot: std::sync::Arc<std::sync::OnceLock<rumqttc::Client>> = Default::default();
+        let on_connack = slot.clone();
+        let client = Session::new(TOKEN, "registry").to(mqtt_host, mqtt_port).capacity(32).spawn_drained_with(
+            move |event| {
+                if matches!(event, rumqttc::Event::Incoming(rumqttc::Packet::ConnAck(_)))
+                    && let Some(client) = on_connack.get()
+                {
+                    say_state(client, &report);
+                }
+            },
+        );
+        let _ = slot.set(client.clone());
+        client
+    };
 
     // DISABLED IDLES, IT DOES NOT RETURN: the runner reads a returned agent as
     // a failed hunter and exits 70, and the restart policy would loop it. No
@@ -469,6 +497,8 @@ pub fn run_registry_agent(mqtt_host: &str, mqtt_port: u16) {
     let mut reachable: Option<bool> = None;
     // When the registry last answered — what the rows on the bus are verified by.
     let mut last_answer = std::time::Instant::now();
+    // Pre-audit `{host}_{port}_{deviceId}` keys already cleared by this process.
+    let mut legacy_cleared: HashSet<String> = HashSet::new();
 
     loop {
         match read_all(&query) {
@@ -484,10 +514,14 @@ pub fn run_registry_agent(mqtt_host: &str, mqtt_port: u16) {
                     );
                     reachable = Some(true);
                 }
-                let rows: Vec<Row> = rows_from(&nodes, &devices, &senders, &receivers)
-                    .into_iter()
-                    .map(|(prefix, fields)| Row { prefix, fields })
-                    .collect();
+                let rows: Vec<Row> = rows_from(&nodes, &devices, &senders, &receivers);
+                for row in &rows {
+                    if let Some(old) = &row.legacy_prefix
+                        && legacy_cleared.insert(old.clone())
+                    {
+                        forget_legacy(&client, old);
+                    }
+                }
                 let seen: HashSet<String> = rows.iter().map(|r| r.prefix.clone()).collect();
 
                 for row in &rows {
@@ -556,9 +590,16 @@ pub fn run_registry_agent(mqtt_host: &str, mqtt_port: u16) {
     }
 }
 
+/// Delete what a pre-audit build kept under `{host}_{port}_{deviceId}`.
+pub(crate) fn forget_legacy(sink: &impl RowSink, legacy_prefix: &str) {
+    for key in DEVICE_KEYS.iter().chain([presence::ONLINE_SINCE_KEY].iter()) {
+        sink.keep(&format!("{legacy_prefix}/{key}"), &[]);
+    }
+}
+
 /// Clear one row's whole retained subtree and forget it was ever said.
-fn clear_row(
-    client: &rumqttc::Client,
+pub(crate) fn clear_row(
+    client: &impl RowSink,
     published: &mut HashMap<String, String>,
     arrived: &mut presence::Presence,
     prefix: &str,
@@ -566,13 +607,13 @@ fn clear_row(
     for key in DEVICE_KEYS.iter().chain([presence::ONLINE_SINCE_KEY].iter()) {
         let topic = format!("{prefix}/{key}");
         published.remove(&topic);
-        let _ = client.publish(topic, rumqttc::QoS::AtLeastOnce, true, Vec::new());
+        client.keep(&topic, &[]);
     }
     arrived.forget(prefix);
 }
 
-fn publish_if_changed(
-    client: &rumqttc::Client,
+pub(crate) fn publish_if_changed(
+    client: &impl RowSink,
     published: &mut HashMap<String, String>,
     topic: &str,
     value: &str,
@@ -581,12 +622,7 @@ fn publish_if_changed(
         return;
     }
     published.insert(topic.to_string(), value.to_string());
-    let _ = client.publish(
-        topic.to_string(),
-        rumqttc::QoS::AtLeastOnce,
-        true,
-        value.as_bytes().to_vec(),
-    );
+    client.keep(topic, value.as_bytes());
 }
 
 type Read = (Vec<Value>, Vec<Value>, Vec<Value>, Vec<Value>);
