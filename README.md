@@ -58,7 +58,7 @@ retained config at `APK.audio/System/Protocols/nmos-control/config`, the
 
 ## Conformance (AMWA IS-04-04)
 
-`Docker/Dockerfile.facade` builds the controller-under-test image `apkaudio-nmos-facade:local` (the `answer_the_suite` example on 0.0.0.0:5001); PROTOCOL.discovery.NMOS's `nmos-facade` service (profile `conformance`) runs it next to the AMWA suite. `python3 SRC/conformance/is0404.py [--up] [--set-baseline]` is the ratchet against `SRC/conformance/is0404.baseline.json`.
+`Docker/Dockerfile.facade` builds the controller-under-test image `apkaudio-nmos-facade:local` (the `answer_the_suite` example on 0.0.0.0:5001) from `SRC/` alone, `--locked` against the committed `SRC/Cargo.lock`, the private `apkaudio-nmos` fetched with the BuildKit secret `apk_deps_token`; PROTOCOL.discovery.NMOS's `nmos-facade` service (profile `conformance`) runs it next to the AMWA suite. `python3 SRC/conformance/is0404.py [--up] [--set-baseline]` is the ratchet against `SRC/conformance/is0404.baseline.json`.
 
 ## Configuration
 

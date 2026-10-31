@@ -1,2 +1,5 @@
-# A standalone `cargo check` writes this; the image builds from the engine's lock (PLAN-3397.01).
-/SRC/Cargo.lock
+# SRC/Cargo.lock IS COMMITTED (LOOSE-nmos-facade-standalone): Docker/Dockerfile.facade
+# builds SRC alone with `--locked`, so the resolved graph is a tracked file.
+# Regenerate it in a `git archive HEAD:SRC` copy, never in this folder (the
+# generated SRC/.cargo/ patches the SDK to local paths and would leak them in).
+SRC/target/

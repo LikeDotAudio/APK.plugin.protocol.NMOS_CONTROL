@@ -12,6 +12,16 @@ unicast DNS-SD walk.
 docker build -f PODS/POD.THICK/DISCOVERY.Engine/Docker/Dockerfile --target plugins -t apk-plugins:local .
 ```
 
+`Docker/Dockerfile.facade` builds the IS-04-04 controller under test, `apkaudio-nmos-facade:local`,
+from this repository's `SRC/` alone (LOOSE-nmos-facade-standalone): the committed `SRC/Cargo.lock`,
+`--locked`, the private `apkaudio-nmos` (APK.plugin.protocol.NMOS, by rev) fetched inside the build
+with the BuildKit secret `apk_deps_token` (never a build arg; PLUGIN.SQL's pattern).
+PROTOCOL.discovery.NMOS's `nmos-facade` service builds it with that secret:
+
+```sh
+APK_DEPS_TOKEN=$(gh auth token) docker compose -f PODS/POD.protocols/PROTOCOL.discovery.NMOS/Docker/docker-compose.yml --profile conformance build nmos-facade
+```
+
 ## Tested
 
 By hand: `cargo test -p apkaudio-nmos-control` (57 tests). The examples need a registry or the AMWA
@@ -49,6 +59,21 @@ Verified: `cargo test -p apkaudio-nmos-control` 57 passed; `cargo build --all-ta
 ### Final round (2026-10-30)
 
 - **Shared `nmos` row schema adopted** (was IMPROVEMENTS #1, waiting on contracts — delivered by contracts 7763d73b6) — row prefixes are `apkaudio_contracts::nmos_rows::device_prefix`; `the_device_row_schema` now asserts the columns + `online_since` equal `nmos_rows::DEVICE_KEYS`, `writer_of("Device")` is the Device writer and `row_problems` is empty. PLUGIN.NMOS runs the same schema (`the_row_is_a_contract_nmos_row`). `cargo test -p apkaudio-nmos-control` 57 passed.
-- **The IS-04-04 façade image and ratchet live here now** (handoff from PROTOCOL.discovery.NMOS #1) — `Docker/Dockerfile.facade` (image `apkaudio-nmos-facade:local`, entrypoint `answer-the-suite 0.0.0.0 5001`; build context = checkout root) and `SRC/conformance/is0404.py` + `is0404.baseline.json` (unchanged ratchet; finds the rig's compose — PROTOCOL.discovery.NMOS, which keeps the `nmos-facade` service, network `nmos`, profile `conformance`, container `APK-NMOS-Facade` — from the checkout root or `APK_NMOS_COMPOSE`). Verified: `docker build -f PODS/POD.THICK/PLUGINS/PLUGIN.NMOS_CONTROL/Docker/Dockerfile.facade .` succeeds; `is0404.py --help` runs and resolves the compose and baseline. Not run: the suite itself (needs `docker compose up`, forbidden here). Standalone build from `SRC/` alone no longer waits on the SDK (`sdk-v0.7` carries `session`); it waits on the private sibling `apkaudio-nmos` (APK.plugin.protocol.NMOS) being fetchable inside `docker build` (APK_DEPS_TOKEN) and on a committed `SRC/Cargo.lock` (re-checked 2026-10-31, LOOSE-sdk-v07-adoptions).
+- **The IS-04-04 façade image and ratchet live here now** (handoff from PROTOCOL.discovery.NMOS #1) — `Docker/Dockerfile.facade` (image `apkaudio-nmos-facade:local`, entrypoint `answer-the-suite 0.0.0.0 5001`; build context = checkout root then, `SRC/` alone since LOOSE-nmos-facade-standalone below) and `SRC/conformance/is0404.py` + `is0404.baseline.json` (unchanged ratchet; finds the rig's compose — PROTOCOL.discovery.NMOS, which keeps the `nmos-facade` service, network `nmos`, profile `conformance`, container `APK-NMOS-Facade` — from the checkout root or `APK_NMOS_COMPOSE`). Verified: `docker build -f PODS/POD.THICK/PLUGINS/PLUGIN.NMOS_CONTROL/Docker/Dockerfile.facade .` succeeds; `is0404.py --help` runs and resolves the compose and baseline. Not run: the suite itself (needs `docker compose up`, forbidden here). Standalone build from `SRC/` alone no longer waits on the SDK (`sdk-v0.7` carries `session`); it waits on the private sibling `apkaudio-nmos` (APK.plugin.protocol.NMOS) being fetchable inside `docker build` (APK_DEPS_TOKEN) and on a committed `SRC/Cargo.lock` (re-checked 2026-10-31, LOOSE-sdk-v07-adoptions).
 - **SDK tag `sdk-v0.7`** (a023dbd → ec0a92f) — `SRC/Cargo.toml` (runner and contracts) and `.github/workflows/ci.yml` (`plugin-ci.yml@sdk-v0.7`). v0.7 carries the runner's `session`, `unkept` and `docker/plugin-volumes.yml`, so the standalone build the items above waited on now works. Verified 2026-10-31: `git archive HEAD`, extracted alone, `cd SRC && cargo test` 57 passed.
 - **SDK `sdk-v0.9`** (PLAN-3432.01) — `SRC/Cargo.toml` takes the SDK at `tag = "sdk-v0.9"`; `.github/workflows/ci.yml` calls `plugin-ci.yml@sdk-v0.9`; PLUGIN.NMOS at `3508744` (each released on `sdk-v0.9`). Verified 2026-10-31: the tree alone (`git archive`, no `.cargo` patch) against GitHub, `cargo test --workspace --locked` in `SRC` — 57 pass; one `apkaudio-contracts` in the lock.
+
+### Standalone façade (2026-10-31, LOOSE-nmos-facade-standalone)
+
+- `Docker/Dockerfile.facade` builds from `SRC/` alone — no checkout-root context, no copy of the
+  engine workspace's eight trees. `apkaudio-nmos` is fetched with the BuildKit secret
+  `apk_deps_token` (`RUN --mount=type=secret`, `git … insteadOf` removed again in the same layer).
+- `SRC/Cargo.lock` is committed (un-ignored in `.gitignore`), generated in a `git archive HEAD:SRC`
+  copy against GitHub: one `apkaudio-contracts` (sdk-v0.9, 132cdae), `apkaudio-nmos` at 3508744.
+  `SRC/.dockerignore` keeps `target/` and the generated `.cargo/` out of the context.
+- PROTOCOL.discovery.NMOS's compose: context `PLUGIN.NMOS_CONTROL/SRC`, `secrets: [apk_deps_token]`;
+  the root `.apk.scripts/cross_copies.allow` rows for the old COPY sources are gone.
+- Verified: `docker compose --profile conformance build nmos-facade` with the secret — Compiling
+  apkaudio-nmos (rev 3508744) and apkaudio-nmos-control, `--locked`, image built; the token in no
+  layer (`docker history --no-trunc`) and no build log line. This host has no buildx plugin, so a
+  plain `DOCKER_BUILDKIT=1 docker build --secret …` refuses to run here; compose drives BuildKit itself.

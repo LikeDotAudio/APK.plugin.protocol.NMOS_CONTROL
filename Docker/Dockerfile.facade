@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # PODS/POD.THICK/PLUGINS/PLUGIN.NMOS_CONTROL/Docker/Dockerfile.facade — the controller under test.
 # ONE image, one process: apkaudio-nmos-control Testing Façade, standing in the
 # `nmos` network so the AMWA IS-04-04 Controller suite can POST questions at it.
@@ -7,16 +8,17 @@
 # PROTOCOL.discovery.NMOS's `nmos-facade` service (profile `conformance`,
 # network `nmos`) builds THIS file; the image stays `apkaudio-nmos-facade:local`,
 # the container `APK-NMOS-Facade`.
-# BUILD CONTEXT = THE CHECKOUT ROOT, for now: the crate is a DISCOVERY.Engine
-# workspace member and builds from the engine's committed lock. The SDK no
-# longer stands in the way (`sdk-v0.7`, pinned in SRC/Cargo.toml, carries
-# `session`), but a standalone build of PLUGIN.NMOS_CONTROL/SRC alone still
-# cannot happen here: its sibling `apkaudio-nmos` is the PRIVATE
-# APK.plugin.protocol.NMOS (by rev), which `docker build` cannot fetch without a
-# token (the APK_DEPS_TOKEN the plugin CI is blocked on), and SRC/Cargo.lock is
-# not committed (.gitignore). Once both are settled this becomes a build of
-# SRC alone (no eight-tree COPY); until then it copies what the engine image
-# copies. The root .dockerignore keeps node_modules and target/ off the wire.
+# THE CONTEXT IS THIS REPO'S SRC/ AND NOTHING ELSE (LOOSE-nmos-facade-standalone;
+# it used to be the checkout root and eight copied trees of the engine
+# workspace). In the image SRC/ has no parent workspace, so the crate is its own
+# root: apk-plugin-runner and apkaudio-contracts come from APK.plugin.SDK by the
+# tag SRC/Cargo.toml pins, apkaudio-nmos from the PRIVATE APK.plugin.protocol.NMOS
+# by rev, and SRC/Cargo.lock (committed) records every commit, so `git archive
+# HEAD:SRC` is a full context. Ignore list: SRC/.dockerignore.
+#   BuildKit only (RUN --mount=type=secret):
+#   APK_DEPS_TOKEN=$(gh auth token) docker buildx build --secret id=apk_deps_token,env=APK_DEPS_TOKEN
+#       -t apkaudio-nmos-facade:local
+#       -f PODS/POD.THICK/PLUGINS/PLUGIN.NMOS_CONTROL/Docker/Dockerfile.facade PODS/POD.THICK/PLUGINS/PLUGIN.NMOS_CONTROL/SRC
 # WHY THE CONTROLLER IS IN THE NETWORK AT ALL, as a measurement: a façade
 # listening on the HOST at 0.0.0.0:5099 was curl-ed from inside NMOS-Testing at
 # the bridge gateway 172.18.0.1 and TIMED OUT (curl exit 28) — this bench
@@ -29,44 +31,40 @@
 # `--locked`, AND THE LOCK IS COMMITTED: what ships is the resolved dependency
 # graph, so the graph is a tracked file and the build refuses to move it.
 
-FROM rust:1.94-slim-bookworm AS facade-build
-
-# NOT the default <workspace>/target: cargo puts <target-dir>/*/deps on
-# LD_LIBRARY_PATH before running anything it built, and a workspace under a path
-# containing a colon (that variable's separator) dies with "failed to join paths".
-ENV CARGO_TARGET_DIR=/build/target
+FROM rust:1.94-bookworm AS facade-build
 
 WORKDIR /src
 
-# THE SAME TREES THE DISCOVERY ENGINE IMAGE COPIES, AT THE PATHS THEY HAVE IN A
-# CHECKOUT (DISCOVERY.Engine/Docker/Dockerfile): cargo resolves every workspace
-# member's manifest before it builds one package, so the whole member set has to
-# be present, and the relative `path =` dependencies resolve unedited. This used
-# to COPY PODS/POD.THICK/NODE.BareMetal/SRC and build there — a tree with no
-# Cargo.toml since the crate moved to PLUGIN.NMOS_CONTROL, so the facade could
-# not build at all (LOOSE-discovery-nmos-dockerfile-facade).
-COPY ["rust-toolchain.toml", "/src/"]
-COPY ["contracts/rust",   "/src/PODS/POD.THICK/NODE.BareMetal/SRC/contracts/rust"]
-COPY ["contracts/tokens", "/src/PODS/POD.THICK/NODE.BareMetal/SRC/contracts/tokens"]
-COPY ["PODS/POD.THICK/LIBRARY",               "/src/PODS/POD.THICK/LIBRARY"]
-COPY ["PODS/POD.THICK/INSTRUMENTS",           "/src/PODS/POD.THICK/INSTRUMENTS"]
-COPY ["PODS/POD.THICK/DATA/DATA.ESP32/SRC",   "/src/PODS/POD.THICK/DATA/DATA.ESP32/SRC"]
-COPY ["PODS/POD.THICK/DATA/DATA.NETWORK/SRC", "/src/PODS/POD.THICK/DATA/DATA.NETWORK/SRC"]
-COPY ["PODS/POD.THICK/PLUGINS",               "/src/PODS/POD.THICK/PLUGINS"]
-COPY ["PODS/POD.THICK/DISCOVERY.Engine/SRC",  "/src/PODS/POD.THICK/DISCOVERY.Engine/SRC"]
+# NOT the default <workspace>/target: cargo puts <target-dir>/*/deps on
+# LD_LIBRARY_PATH before running anything it built, and a path containing a
+# colon (that variable's separator) dies with "failed to join paths".
+ENV CARGO_TARGET_DIR=/src/target
 
+COPY . ./
+
+# PRIVATE SIBLING: apkaudio-nmos (APK.plugin.protocol.NMOS, by rev) is a private
+# repository; the SDK is public. The token arrives as a BuildKit SECRET, never a
+# build arg, so it is in no layer and no image history — the same
+# APK_DEPS_TOKEN plugin CI uses (PLUGIN.SQL/Docker/Dockerfile, the pattern). Compose:
+#   build: { secrets: [apk_deps_token] }   +   secrets: { apk_deps_token: { environment: APK_DEPS_TOKEN } }
+# Without it the fetch of APK.plugin.protocol.NMOS fails with "failed to authenticate".
 # AN EXAMPLE, NOT A BINARY, and that is the crate's own ruling:
 # examples/answer_the_suite.rs says a test that passes silently when the rig is
 # down is worse than no test, so the end-to-end half of this crate is an example
 # every time.
-RUN cargo build --release --locked -p apkaudio-nmos-control --example answer_the_suite \
-      --manifest-path "PODS/POD.THICK/DISCOVERY.Engine/SRC/Cargo.toml"
+ENV CARGO_NET_GIT_FETCH_WITH_CLI=true
+RUN --mount=type=secret,id=apk_deps_token,required=false \
+    if [ -s /run/secrets/apk_deps_token ]; then \
+      git config --global url."https://x-access-token:$(cat /run/secrets/apk_deps_token)@github.com/".insteadOf "https://github.com/"; \
+    fi \
+ && cargo build --release --locked --example answer_the_suite \
+ && rm -f /root/.gitconfig
 
 FROM debian:bookworm-slim AS facade
 RUN apt-get update \
  && apt-get install -y --no-install-recommends curl ca-certificates \
  && rm -rf /var/lib/apt/lists/*
-COPY --from=facade-build /build/target/release/examples/answer_the_suite /usr/local/bin/answer-the-suite
+COPY --from=facade-build /src/target/release/examples/answer_the_suite /usr/local/bin/answer-the-suite
 
 # 0.0.0.0, NOT LOOPBACK: the suite POSTs TO this façade, and a façade bound to
 # 127.0.0.1 inside one container is not reachable from another and reads to the
