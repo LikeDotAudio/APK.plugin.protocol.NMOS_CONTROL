@@ -499,6 +499,9 @@ pub fn run_registry_agent(mqtt_host: &str, mqtt_port: u16) {
     let mut last_answer = std::time::Instant::now();
     // Pre-audit `{host}_{port}_{deviceId}` keys already cleared by this process.
     let mut legacy_cleared: HashSet<String> = HashSet::new();
+    // Row prefix → the D2 id its Discovery record was said under, so a Device
+    // that leaves the registry is retracted by the id it was said by.
+    let mut said: HashMap<String, String> = HashMap::new();
 
     loop {
         match read_all(&query) {
@@ -515,6 +518,15 @@ pub fn run_registry_agent(mqtt_host: &str, mqtt_port: u16) {
                     reachable = Some(true);
                 }
                 let rows: Vec<Row> = rows_from(&nodes, &devices, &senders, &receivers);
+                // Each Device also said as a Discovery record WITH its senders
+                // and receivers (device_records.rs) — what SPOG builds from.
+                // Flows only give a sender its format, so they are read
+                // best-effort: an unanswered read leaves formats out, not rows.
+                let flows = query.list("flows").map(|p| p.items).unwrap_or_default();
+                for (prefix, sighting) in crate::device_records::sightings_from(&nodes, &devices, &senders, &receivers, &flows) {
+                    apk_plugin_runner::presence::seen(&sighting, Some(&prefix));
+                    said.insert(prefix, sighting.device_id());
+                }
                 for row in &rows {
                     if let Some(old) = &row.legacy_prefix
                         && legacy_cleared.insert(old.clone())
@@ -557,6 +569,9 @@ pub fn run_registry_agent(mqtt_host: &str, mqtt_port: u16) {
                 // what every other hunter does — a row that stays behind is a
                 // device the panel says is there.
                 for gone in standing.difference(&seen) {
+                    if let Some(id) = said.remove(gone) {
+                        apk_plugin_runner::presence::gone(&id);
+                    }
                     clear_row(&client, &mut published, &mut arrived, gone);
                     println!("   🗑️  [NMOS-REGISTRY] {gone} left the registry");
                 }
@@ -572,6 +587,9 @@ pub fn run_registry_agent(mqtt_host: &str, mqtt_port: u16) {
                 // runs. Past the trust TTL they are cleared like a departure.
                 if !standing.is_empty() && settings.rows_outlived(last_answer.elapsed()) {
                     for gone in &standing {
+                        if let Some(id) = said.remove(gone) {
+                            apk_plugin_runner::presence::gone(&id);
+                        }
                         clear_row(&client, &mut published, &mut arrived, gone);
                     }
                     println!(

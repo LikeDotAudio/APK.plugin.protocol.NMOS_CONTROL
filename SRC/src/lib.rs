@@ -56,6 +56,7 @@
 //! `controller` still carries that asterisk.
 
 pub mod connection;
+pub mod device_records;
 pub mod facade;
 pub mod query;
 pub mod registry_agent;
