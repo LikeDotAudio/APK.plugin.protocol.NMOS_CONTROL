@@ -46,6 +46,7 @@
 use crate::query::QueryClient;
 use apk_plugin_runner::session::Session;
 use apkaudio_contracts::agent_state::AgentReport;
+use apkaudio_contracts::device_publish::Sighting;
 use apkaudio_contracts::presence;
 use apkaudio_contracts::topics::sanitize_segment;
 use serde_json::Value;
@@ -365,6 +366,77 @@ pub(crate) fn rows_from(
     out
 }
 
+/// What one read of the registry was turned into, kept until the registry
+/// changes (ROAD-3470).
+///
+/// The rows and the Discovery records are pure functions of the read, and an
+/// idle registry answers the same read every poll — so building them again is
+/// work that cannot change a byte on the bus. The read is still made every
+/// `poll_s` (that is the freshness rule) and every Device is still re-sighted
+/// through presence every pass (that is what keeps it online); only the
+/// rebuild, and the per-row publish walk behind it, wait for a change.
+pub(crate) struct Snapshot {
+    digest: u64,
+    pub(crate) rows: Vec<Row>,
+    pub(crate) sightings: Vec<(String, Sighting)>,
+}
+
+impl Snapshot {
+    /// Make `slot` describe this read, and hand it back with `true` when it
+    /// was (re)built, `false` when the read is the one already held and
+    /// nothing was built.
+    pub(crate) fn refresh<'a>(
+        slot: &'a mut Option<Snapshot>,
+        nodes: &[Value],
+        devices: &[Value],
+        senders: &[Value],
+        receivers: &[Value],
+        flows: &[Value],
+    ) -> (&'a Snapshot, bool) {
+        let digest = digest_of(&[nodes, devices, senders, receivers, flows]);
+        if slot.as_ref().is_some_and(|held| held.digest != digest) {
+            *slot = None;
+        }
+        let mut rebuilt = false;
+        let snapshot = slot.get_or_insert_with(|| {
+            rebuilt = true;
+            Snapshot {
+                digest,
+                rows: rows_from(nodes, devices, senders, receivers),
+                sightings: crate::device_records::sightings_from(nodes, devices, senders, receivers, flows),
+            }
+        });
+        (snapshot, rebuilt)
+    }
+}
+
+/// What a read of these collections says, as one number.
+///
+/// IS-04 requires a resource's `version` to advance on ANY change to it, so a
+/// resource's `id` and `version` stand for all of it; a resource that carries
+/// no `version` (never from a conformant registry) is hashed whole instead.
+/// Count and order are in the hash too, so a resource that leaves changes it.
+pub(crate) fn digest_of(collections: &[&[Value]]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for items in collections {
+        items.len().hash(&mut h);
+        for item in *items {
+            match (item["id"].as_str(), item["version"].as_str()) {
+                (Some(id), Some(version)) => (id, version).hash(&mut h),
+                _ => item.to_string().hash(&mut h),
+            }
+        }
+    }
+    h.finish()
+}
+
+/// How long the agent rests between passes: one whole `poll_s`, after the
+/// pass — so even a pass that ran long is never followed straight by another.
+pub(crate) fn rest(settings: &Settings) -> Duration {
+    settings.poll
+}
+
 /// Read the registry forever, publishing what it holds.
 ///
 /// Never returns. A registry that is not answering is not an error here — the
@@ -502,6 +574,8 @@ pub fn run_registry_agent(mqtt_host: &str, mqtt_port: u16) {
     // Row prefix → the D2 id its Discovery record was said under, so a Device
     // that leaves the registry is retracted by the id it was said by.
     let mut said: HashMap<String, String> = HashMap::new();
+    // The last read, built — rebuilt only when the registry changed.
+    let mut snapshot: Option<Snapshot> = None;
 
     loop {
         match read_all(&query) {
@@ -517,65 +591,40 @@ pub fn run_registry_agent(mqtt_host: &str, mqtt_port: u16) {
                     );
                     reachable = Some(true);
                 }
-                let rows: Vec<Row> = rows_from(&nodes, &devices, &senders, &receivers);
-                // Each Device also said as a Discovery record WITH its senders
-                // and receivers (device_records.rs) — what SPOG builds from.
                 // Flows only give a sender its format, so they are read
                 // best-effort: an unanswered read leaves formats out, not rows.
                 let flows = query.list("flows").map(|p| p.items).unwrap_or_default();
-                for (prefix, sighting) in crate::device_records::sightings_from(&nodes, &devices, &senders, &receivers, &flows) {
-                    apk_plugin_runner::presence::seen(&sighting, Some(&prefix));
-                    said.insert(prefix, sighting.device_id());
-                }
-                for row in &rows {
-                    if let Some(old) = &row.legacy_prefix
-                        && legacy_cleared.insert(old.clone())
-                    {
-                        forget_legacy(&client, old);
+                let (snap, rebuilt) = Snapshot::refresh(&mut snapshot, &nodes, &devices, &senders, &receivers, &flows);
+                // Each Device also said as a Discovery record WITH its senders
+                // and receivers (device_records.rs) — what SPOG builds from.
+                // Re-sighted EVERY pass, changed or not: that is what keeps it
+                // online (presence_inactive_after_s), and it costs the runner a
+                // lookup when nothing changed.
+                for (prefix, sighting) in &snap.sightings {
+                    apk_plugin_runner::presence::seen(sighting, Some(prefix));
+                    if !said.contains_key(prefix) {
+                        said.insert(prefix.clone(), sighting.device_id());
                     }
                 }
-                let seen: HashSet<String> = rows.iter().map(|r| r.prefix.clone()).collect();
+                // The registry read the same as last pass: every row below
+                // would publish nothing and no Device left. Skip the walk.
+                if rebuilt {
+                    publish_rows(&client, &snap.rows, &mut published, &mut arrived, &mut legacy_cleared);
+                    let seen: HashSet<String> = snap.rows.iter().map(|r| r.prefix.clone()).collect();
 
-                for row in &rows {
-                    // NO PRESENCE HERE, and not by omission (PLAN-3318.01). The
-                    // Devices in this registry are what `PROTOCOL.discovery.NMOS/SRC/
-                    // bridge` registered for every retained
-                    // `APK.audio/Discovery/+/+` document — so saying them back
-                    // onto `Discovery/` registers a new Device for each, which
-                    // this reads, which says another. Measured 2026-09-17: 325
-                    // documents and a registry growing ~100 Devices a minute
-                    // within three minutes of deploying it. These rows are the
-                    // bench describing itself, not a sighting.
-                    let since = arrived.since(&row.prefix, now_secs()).to_string();
-                    for key in DEVICE_KEYS {
-                        let Some(value) = row.fields.get(key) else { continue };
-                        publish_if_changed(
-                            &client,
-                            &mut published,
-                            &format!("{}/{}", row.prefix, key),
-                            value,
-                        );
+                    // A device that left the registry leaves the table with it. The
+                    // whole subtree is cleared rather than stamped offline, which is
+                    // what every other hunter does — a row that stays behind is a
+                    // device the panel says is there.
+                    for gone in standing.difference(&seen) {
+                        if let Some(id) = said.remove(gone) {
+                            apk_plugin_runner::presence::gone(&id);
+                        }
+                        clear_row(&client, &mut published, &mut arrived, gone);
+                        println!("   🗑️  [NMOS-REGISTRY] {gone} left the registry");
                     }
-                    publish_if_changed(
-                        &client,
-                        &mut published,
-                        &format!("{}/{}", row.prefix, presence::ONLINE_SINCE_KEY),
-                        &since,
-                    );
+                    standing = seen;
                 }
-
-                // A device that left the registry leaves the table with it. The
-                // whole subtree is cleared rather than stamped offline, which is
-                // what every other hunter does — a row that stays behind is a
-                // device the panel says is there.
-                for gone in standing.difference(&seen) {
-                    if let Some(id) = said.remove(gone) {
-                        apk_plugin_runner::presence::gone(&id);
-                    }
-                    clear_row(&client, &mut published, &mut arrived, gone);
-                    println!("   🗑️  [NMOS-REGISTRY] {gone} left the registry");
-                }
-                standing = seen;
             }
             Err(e) => {
                 if reachable != Some(false) {
@@ -598,13 +647,51 @@ pub fn run_registry_agent(mqtt_host: &str, mqtt_port: u16) {
                         standing.len()
                     );
                     standing.clear();
+                    // Rebuilt and restated in full when the registry is back.
+                    snapshot = None;
                 }
             }
         }
         // RP-09: one tick per poll pass arms the runner's stall watchdog, so a
         // poller wedged inside a read is restarted rather than left silent.
         apk_plugin_runner::tick();
-        std::thread::sleep(settings.poll);
+        std::thread::sleep(rest(&settings));
+    }
+}
+
+/// Publish every row's fields that changed since they were last said, and
+/// clear each row's pre-audit key once per process.
+pub(crate) fn publish_rows(
+    client: &impl RowSink,
+    rows: &[Row],
+    published: &mut HashMap<String, String>,
+    arrived: &mut presence::Presence,
+    legacy_cleared: &mut HashSet<String>,
+) {
+    for row in rows {
+        if let Some(old) = &row.legacy_prefix
+            && legacy_cleared.insert(old.clone())
+        {
+            forget_legacy(client, old);
+        }
+    }
+    for row in rows {
+        // NO PRESENCE HERE, and not by omission (PLAN-3318.01). The
+        // Devices in this registry are what `PROTOCOL.discovery.NMOS/SRC/
+        // bridge` registered for every retained
+        // `APK.audio/Discovery/+/+` document — so saying them back
+        // onto `Discovery/` registers a new Device for each, which
+        // this reads, which says another. Measured 2026-09-17: 325
+        // documents and a registry growing ~100 Devices a minute
+        // within three minutes of deploying it. These rows are the
+        // bench describing itself, not a sighting. (The `nmos_device`
+        // records are said under their own token, which the bridge skips.)
+        let since = arrived.since(&row.prefix, now_secs()).to_string();
+        for key in DEVICE_KEYS {
+            let Some(value) = row.fields.get(key) else { continue };
+            publish_if_changed(client, published, &format!("{}/{}", row.prefix, key), value);
+        }
+        publish_if_changed(client, published, &format!("{}/{}", row.prefix, presence::ONLINE_SINCE_KEY), &since);
     }
 }
 

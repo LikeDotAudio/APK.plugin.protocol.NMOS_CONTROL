@@ -285,3 +285,102 @@ fn enabled_false_disables_and_only_in_its_own_section() {
     assert!(enabled_in("# enabled = false\n[nmos-control]\n"));
     assert!(enabled_in(""));
 }
+
+// ROAD-3470 — Plugin-NMOS_CONTROL at 54-98% CPU on an idle bench. The bench
+// registry holds 11,844 Devices and 11,898 senders and receivers each; every
+// 15 s pass rebuilt every Discovery record by scanning all senders and
+// receivers per Device (8.1 s of one core in release). These pin the fix.
+
+/// A registry the bench's size: `n` Devices on one node, one versioned
+/// sender, receiver and flow each.
+/// nodes, devices, senders, receivers, flows.
+type Registry = (Vec<Value>, Vec<Value>, Vec<Value>, Vec<Value>, Vec<Value>);
+
+fn bench_registry(n: usize) -> Registry {
+    let nodes = vec![json!({"id": "n1", "version": "1:0", "label": "APK:audio:DataBus",
+        "api": {"versions": ["v1.3"], "endpoints": [{"host": "nmos-bridge", "port": 3218, "protocol": "http"}]}})];
+    let devices = (0..n).map(|i| json!({"id": format!("d{i}"), "version": "1:0", "node_id": "n1", "label": format!("Element {i}")})).collect();
+    let senders = (0..n).map(|i| json!({"id": format!("s{i}"), "version": "1:0", "device_id": format!("d{i}"), "flow_id": format!("f{i}")})).collect();
+    let receivers = (0..n).map(|i| json!({"id": format!("r{i}"), "version": "1:0", "device_id": format!("d{i}")})).collect();
+    let flows = (0..n).map(|i| json!({"id": format!("f{i}"), "version": "1:0", "format": "urn:x-nmos:format:audio"})).collect();
+    (nodes, devices, senders, receivers, flows)
+}
+
+/// The cadence is config.ini's: a whole `poll_s` of rest after every pass,
+/// so a pass is never followed straight by another.
+#[test]
+fn the_agent_rests_one_whole_poll_s_between_passes() {
+    let s = Settings::from_ini(CONFIG_INI).unwrap();
+    assert_eq!(rest(&s), Duration::from_secs(15));
+    let fast = Settings::from_ini("[nmos-control]\npoll_s = 3\nunanswered_clear_s = 300\n").unwrap();
+    assert_eq!(rest(&fast), Duration::from_secs(3), "the rest follows the key, not a constant");
+}
+
+/// AN IDLE REGISTRY COSTS NO BUILD AND NO PUBLISH. Ten passes over the same
+/// read build once; the passes after it are handed the same snapshot, and
+/// the row walk (were it run) would publish nothing.
+#[test]
+fn an_unchanged_registry_is_built_once_and_says_nothing_more() {
+    let (n, d, s, r, f) = bench_registry(50);
+    let mut slot = None;
+    let mut builds = 0;
+    for _ in 0..10 {
+        let (_, rebuilt) = Snapshot::refresh(&mut slot, &n, &d, &s, &r, &f);
+        builds += usize::from(rebuilt);
+    }
+    assert_eq!(builds, 1, "nothing changed, so nothing is built after the first pass");
+    let snap = slot.as_ref().unwrap();
+    assert_eq!((snap.rows.len(), snap.sightings.len()), (50, 50));
+
+    let sink = Recorder::default();
+    let (mut published, mut arrived, mut legacy) = (HashMap::new(), presence::Presence::new(), HashSet::new());
+    publish_rows(&sink, &snap.rows, &mut published, &mut arrived, &mut legacy);
+    let first = sink.0.borrow().len();
+    assert!(first > 0);
+    publish_rows(&sink, &snap.rows, &mut published, &mut arrived, &mut legacy);
+    assert_eq!(sink.0.borrow().len(), first, "a second walk of the same rows publishes nothing");
+}
+
+/// Any change the registry makes is a rebuild: a resource's version moving
+/// (IS-04 moves it on every change), one leaving, or one arriving.
+#[test]
+fn a_registry_change_rebuilds() {
+    let (n, mut d, s, mut r, f) = bench_registry(5);
+    let mut slot = None;
+    assert!(Snapshot::refresh(&mut slot, &n, &d, &s, &r, &f).1);
+
+    r[2]["version"] = json!("2:0");
+    r[2]["subscription"] = json!({"sender_id": "s0", "active": true});
+    let (snap, rebuilt) = Snapshot::refresh(&mut slot, &n, &d, &s, &r, &f);
+    assert!(rebuilt, "a receiver that changed its subscription");
+    let rec = snap.sightings[2].1.record(0).unwrap();
+    assert_eq!(rec.extra.unwrap().nmos.unwrap().receivers[0].subscribed_sender.as_deref(), Some("s0"));
+
+    d.pop();
+    let (snap, rebuilt) = Snapshot::refresh(&mut slot, &n, &d, &s, &r, &f);
+    assert!(rebuilt, "a Device that left");
+    assert_eq!(snap.rows.len(), 4);
+
+    assert!(!Snapshot::refresh(&mut slot, &n, &d, &s, &r, &f).1, "and then quiet again");
+    assert!(Snapshot::refresh(&mut slot, &n, &d, &s, &r, &[]).1, "a flows read that failed is a change too");
+}
+
+/// THE BENCH, AT SCALE. 12,000 Devices: the build is linear (it was
+/// devices x endpoints, minutes in a debug build), and the pass after it,
+/// with nothing changed, is a digest of the read and no build at all.
+#[test]
+fn a_bench_sized_registry_builds_in_linear_time_and_idles_for_the_cost_of_a_digest() {
+    let (n, d, s, r, f) = bench_registry(12_000);
+    let mut slot = None;
+    let t = std::time::Instant::now();
+    let (snap, rebuilt) = Snapshot::refresh(&mut slot, &n, &d, &s, &r, &f);
+    let built_in = t.elapsed();
+    assert!(rebuilt);
+    assert_eq!(snap.sightings.len(), 12_000);
+    let t = std::time::Instant::now();
+    assert!(!Snapshot::refresh(&mut slot, &n, &d, &s, &r, &f).1);
+    let idle_in = t.elapsed();
+    println!("12,000 Devices: built in {built_in:?}, idle pass in {idle_in:?}");
+    assert!(built_in < Duration::from_secs(5), "build took {built_in:?}: no longer linear?");
+    assert!(idle_in < built_in, "an idle pass ({idle_in:?}) must cost less than a build ({built_in:?})");
+}
