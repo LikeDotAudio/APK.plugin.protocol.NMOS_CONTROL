@@ -77,3 +77,6 @@ Verified: `cargo test -p apkaudio-nmos-control` 57 passed; `cargo build --all-ta
   apkaudio-nmos (rev 3508744) and apkaudio-nmos-control, `--locked`, image built; the token in no
   layer (`docker history --no-trunc`) and no build log line. This host has no buildx plugin, so a
   plain `DOCKER_BUILDKIT=1 docker build --secret …` refuses to run here; compose drives BuildKit itself.
+
+## Releases
+- **Released `2.0.0`, tag `v2.0.0`** (2026-11-01, ROAD-3452, the owner's V2) — on `sdk-v2.0` (contracts 2.0.0); every manifest says 2.0.0; GitHub release `v2.0.0`.

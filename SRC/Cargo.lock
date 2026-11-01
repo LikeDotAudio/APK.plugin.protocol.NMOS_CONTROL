@@ -58,7 +58,7 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-nmos-control"
-version = "0.1.0"
+version = "2.0.0"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
