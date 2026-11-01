@@ -41,4 +41,4 @@ apk-plugin-runner = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", ta
 # crate (`apkaudio_nmos::unicast`, whose header decides why) and this crate is
 # its caller — the fallback `registry_agent::query_base` and the facade use
 # when nobody named a registry. Discovery only; it opens no HTTP connection.
-apkaudio-nmos = { git = "https://github.com/LikeDotAudio/APK.plugin.protocol.NMOS", rev = "350874469e13da862fd26243c75c9107fe87b783" }
+apkaudio-nmos = { git = "https://github.com/LikeDotAudio/APK.plugin.protocol.NMOS", rev = "df112929336d4fd906999d3cec6425b3f51034b7" }
