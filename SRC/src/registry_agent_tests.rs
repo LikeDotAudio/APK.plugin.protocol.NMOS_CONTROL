@@ -384,3 +384,15 @@ fn a_bench_sized_registry_builds_in_linear_time_and_idles_for_the_cost_of_a_dige
     assert!(built_in < Duration::from_secs(5), "build took {built_in:?}: no longer linear?");
     assert!(idle_in < built_in, "an idle pass ({idle_in:?}) must cost less than a build ({built_in:?})");
 }
+
+/// The manifest the binary compiles in parses, declares the loopback port and
+/// lists every key of config.ini's [nmos-control] as read (ROAD-3478).
+#[test]
+fn the_compiled_in_manifest_parses_and_reads_every_config_key() {
+    let manifest = apkaudio_contracts::embedded_manifest!().expect("agent.toml parses");
+    assert_eq!(manifest.name, "nmos-control");
+    assert_eq!(manifest.telemetry_port, 8207);
+    let config = apk_plugin_runner::ini_to_json(include_str!("../config.ini"));
+    let keys: Vec<&str> = config["nmos-control"].as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(manifest.unread_config_keys(keys), Some(0), "a [nmos-control] key nothing reads");
+}

@@ -1,0 +1,31 @@
+# Part of the APK.audio project — http://APK.audio — made by Anthony Kuzub
+# MIT Licence. Free, for everyone, for ever. Full text in LICENSE at the root.
+#
+# WHAT THIS AGENT IS, compiled into apk-nmos-control by `manifest = "agent.toml"`
+# in src/bin/apk-nmos-control.rs (apkaudio_contracts::embedded_manifest!,
+# ROAD-3472 / ROAD-3478). Not read at run time: the image carries the binary,
+# not this file.
+
+[agent]
+name = "nmos-control"
+kind = "protocol"
+title = "NMOS IS-04 registry reader"
+status = "discovery-only"
+summary = "Reads the IS-04 Query API (nodes, devices, senders, receivers) every poll_s and publishes one Device row per registered device, with its senders and receivers as Discovery records. GETs only."
+
+[telemetry]
+# GET /status and GET /telemetry on 127.0.0.1:8207 (host networking, so this
+# is the node's loopback and NODE.BareMetal's supervisor reads it). `running`
+# until the registry first ANSWERS a read (all four Query API collections
+# came back — registry_agent.rs::run_registry_agent), `serving` after; each
+# answered pass is one packet, an unanswered one counts nothing.
+# APK_TELEMETRY_PORT moves it; 0 turns it off.
+port = 8207
+
+[config]
+# Every key of config.ini's [nmos-control] that code reads: enabled, poll_s,
+# unanswered_clear_s by registry_agent::Settings::from_ini; raise by
+# apk-plugin-runner (module_raise); presence_* by
+# presence::settings_from_config. A key added there and not here is counted
+# in `unread_config_keys`.
+reads = ["raise", "enabled", "poll_s", "unanswered_clear_s", "presence_protocols", "presence_inactive_after_s"]

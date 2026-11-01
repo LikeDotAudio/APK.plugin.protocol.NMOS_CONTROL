@@ -258,7 +258,9 @@ pub(crate) trait RowSink {
 
 impl RowSink for rumqttc::Client {
     fn keep(&self, topic: &str, payload: &[u8]) {
-        let _ = self.publish(topic.to_string(), rumqttc::QoS::AtLeastOnce, true, payload.to_vec());
+        apk_plugin_runner::loopback::published(
+            self.publish(topic.to_string(), rumqttc::QoS::AtLeastOnce, true, payload.to_vec()).is_ok(),
+        );
     }
 }
 
@@ -482,7 +484,9 @@ fn configured_ini() -> String {
 fn say_state(client: &rumqttc::Client, report: &[(String, Vec<u8>, bool)]) {
     // On the drain thread (ConnAck), so never a waiting publish.
     for (topic, payload, retain) in report {
-        let _ = client.try_publish(topic.clone(), rumqttc::QoS::AtLeastOnce, *retain, payload.clone());
+        apk_plugin_runner::loopback::published(
+            client.try_publish(topic.clone(), rumqttc::QoS::AtLeastOnce, *retain, payload.clone()).is_ok(),
+        );
     }
 }
 
@@ -546,6 +550,9 @@ pub fn run_registry_agent(mqtt_host: &str, mqtt_port: u16) {
         }
         Err(why) => {
             eprintln!("🛑 [NMOS-REGISTRY] {why} — idle; reading no registry");
+            // A config it cannot run on is a fault it cannot serve past: it
+            // idles (never returns, see above) and the loopback says `failed`.
+            apk_plugin_runner::loopback::fatal(format!("config.ini is not usable: {why}"));
             loop {
                 std::thread::sleep(Duration::from_secs(3600));
             }
@@ -580,6 +587,10 @@ pub fn run_registry_agent(mqtt_host: &str, mqtt_port: u16) {
     loop {
         match read_all(&query) {
             Ok((nodes, devices, senders, receivers)) => {
+                // TRAFFIC, counted for the loopback telemetry (ROAD-3478): one
+                // ANSWERED registry read — all four IS-04 Query API GETs came
+                // back — is one packet. An unanswered pass counts nothing.
+                apk_plugin_runner::loopback::packet_received();
                 last_answer = std::time::Instant::now();
                 if reachable != Some(true) {
                     println!(
