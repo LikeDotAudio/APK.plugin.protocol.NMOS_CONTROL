@@ -17,7 +17,7 @@ checksum = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923"
 [[package]]
 name = "apk-plugin-runner"
 version = "2.0.0"
-source = "git+https://github.com/LikeDotAudio/APK.plugin.SDK?tag=sdk-v2.1#a625b5f6eb569dfc248def98a8d30dc888d00062"
+source = "git+https://github.com/LikeDotAudio/APK.plugin.SDK?tag=sdk-v2.2#6d117bb6f578483a93d820e367ea4471d14849b2"
 dependencies = [
  "apkaudio-contracts",
  "libc",
@@ -27,8 +27,8 @@ dependencies = [
 
 [[package]]
 name = "apkaudio-contracts"
-version = "2.1.0"
-source = "git+https://github.com/LikeDotAudio/APK.plugin.SDK?tag=sdk-v2.1#a625b5f6eb569dfc248def98a8d30dc888d00062"
+version = "2.2.0"
+source = "git+https://github.com/LikeDotAudio/APK.plugin.SDK?tag=sdk-v2.2#6d117bb6f578483a93d820e367ea4471d14849b2"
 dependencies = [
  "regress",
  "serde",
@@ -38,7 +38,7 @@ dependencies = [
 [[package]]
 name = "apkaudio-maclookup"
 version = "2.0.0"
-source = "git+https://github.com/LikeDotAudio/APK.plugin.protocol.MAC_LOOKUP?tag=maclookup-v2.1.0#755b263ae65a31fd86171050433b44984cbfb454"
+source = "git+https://github.com/LikeDotAudio/APK.plugin.protocol.MAC_LOOKUP?tag=maclookup-v2.2.0#5c9eb21d7c9148e5180d1bbd0c34cb089b18c750"
 dependencies = [
  "apkaudio-contracts",
  "ureq",
@@ -47,7 +47,7 @@ dependencies = [
 [[package]]
 name = "apkaudio-nmos"
 version = "2.0.0"
-source = "git+https://github.com/LikeDotAudio/APK.plugin.protocol.NMOS?rev=18be6ccdc1767f663e73b04febe5c3dd05820565#18be6ccdc1767f663e73b04febe5c3dd05820565"
+source = "git+https://github.com/LikeDotAudio/APK.plugin.protocol.NMOS?rev=a829bb127dc0336fad79114461d7038f291e170d#a829bb127dc0336fad79114461d7038f291e170d"
 dependencies = [
  "apk-plugin-runner",
  "apkaudio-contracts",
