@@ -212,14 +212,14 @@ pub fn discover_query_base() -> Option<String> {
             let server = match server.parse() {
                 Ok(s) => s,
                 Err(e) => {
-                    eprintln!("   ⚠️  [NMOS-REGISTRY] APK_NMOS_DNS_SERVER={server} is not host:port — {e}");
+                    apk_plugin_runner::elog!(warn, "   ⚠️  [NMOS-REGISTRY] APK_NMOS_DNS_SERVER={server} is not host:port — {e}");
                     return None;
                 }
             };
             match browse(&Resolver { server, timeout }, QUERY_SERVICE, &domain) {
                 Ok(found) => found,
                 Err(e) => {
-                    eprintln!("   ⚠️  [NMOS-REGISTRY] unicast DNS-SD in {domain}: {e}");
+                    apk_plugin_runner::elog!(warn, "   ⚠️  [NMOS-REGISTRY] unicast DNS-SD in {domain}: {e}");
                     return None;
                 }
             }
@@ -508,7 +508,7 @@ pub(crate) fn report_for(
         Err(why) => AgentReport::unavailable(TOKEN, &format!("idle: config.ini is not usable: {why}")),
     };
     report.and_then(|r| r.publications()).unwrap_or_else(|e| {
-        eprintln!("⚠️  [NMOS-REGISTRY] agent state not publishable: {e:?}");
+        apk_plugin_runner::elog!(warn, "⚠️  [NMOS-REGISTRY] agent state not publishable: {e:?}");
         Vec::new()
     })
 }
@@ -549,7 +549,7 @@ pub fn run_registry_agent(mqtt_host: &str, mqtt_port: u16) {
             }
         }
         Err(why) => {
-            eprintln!("🛑 [NMOS-REGISTRY] {why} — idle; reading no registry");
+            apk_plugin_runner::elog!(error, "🛑 [NMOS-REGISTRY] {why} — idle; reading no registry");
             // A config it cannot run on is a fault it cannot serve past: it
             // idles (never returns, see above) and the loopback says `failed`.
             apk_plugin_runner::loopback::fatal(format!("config.ini is not usable: {why}"));

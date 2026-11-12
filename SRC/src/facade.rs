@@ -383,7 +383,7 @@ impl Ncut for LiveNcut {
                         .filter_map(|item| item["id"].as_str())
                         .map(str::to_string),
                 ),
-                Err(e) => eprintln!("   ⚠️  [facade] {resource}: {e}"),
+                Err(e) => apk_plugin_runner::elog!(warn, "   ⚠️  [facade] {resource}: {e}"),
             }
         }
         Some(ids)
@@ -521,7 +521,7 @@ pub fn respond(
         // A failed post is not a different answer; it is the same answer that
         // did not arrive, and the suite will time out. Saying so here is the
         // only way anybody finds out which of the two happened.
-        eprintln!("   ⚠️  [facade] answer to {} did not reach {}: {e}", question.question_id, question.answer_uri);
+        apk_plugin_runner::elog!(warn, "   ⚠️  [facade] answer to {} did not reach {}: {e}", question.question_id, question.answer_uri);
     }
     reply
 }
@@ -574,11 +574,11 @@ pub fn serve(host: &str, port: u16, ncut: Arc<dyn Ncut>) -> std::io::Result<u16>
                     let memory = Arc::clone(&memory);
                     std::thread::spawn(move || {
                         if let Err(e) = handle(stream, ncut, memory) {
-                            eprintln!("   ⚠️  [facade] {e}");
+                            apk_plugin_runner::elog!(warn, "   ⚠️  [facade] {e}");
                         }
                     });
                 }
-                Err(e) => eprintln!("   ⚠️  [facade] accept failed: {e}"),
+                Err(e) => apk_plugin_runner::elog!(warn, "   ⚠️  [facade] accept failed: {e}"),
             }
         }
     });
