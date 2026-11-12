@@ -78,5 +78,13 @@ Verified: `cargo test -p apkaudio-nmos-control` 57 passed; `cargo build --all-ta
   layer (`docker history --no-trunc`) and no build log line. This host has no buildx plugin, so a
   plain `DOCKER_BUILDKIT=1 docker build --secret …` refuses to run here; compose drives BuildKit itself.
 
+## Delivered 2026-11-11 – 2026-11-12
+
+From this repository's own commits (the commit message is the record):
+
+- pin sdk-v2.4 and the providers re-released on it (ROAD-3731: contracts 2.4.0 published) (`f1cc95c`)
+- ROAD-3731: error/warn prints go through apk_plugin_runner::elog! (8 lines) so they reach System/Log/<token>/<level> (`b1e880a`)
+- Cargo.lock: refresh after local build (sdk-v2.4) (`ed1b00f`)
+
 ## Releases
 - **Released `2.0.0`, tag `v2.0.0`** (2026-11-01, ROAD-3452, the owner's V2) — on `sdk-v2.0` (contracts 2.0.0); every manifest says 2.0.0; GitHub release `v2.0.0`.
