@@ -31,14 +31,14 @@ tungstenite = { version = "0.30", default-features = false, features = ["handsha
 # panel. The crate stays a controller: rumqttc is a PUBLISHER here and nothing
 # in `connection.rs` is reached from it.
 rumqttc = "0.24"
-apkaudio-contracts = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v2.4" }
+apkaudio-contracts = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v2.5" }
 
 # The container entry point in src/bin/apk-nmos-control.rs. The registry agent
 # left the `apk-nmos` binary when PLUGIN.NMOS_CONTROL became its own stack.
-apk-plugin-runner = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v2.4" }
+apk-plugin-runner = { git = "https://github.com/LikeDotAudio/APK.plugin.SDK", tag = "sdk-v2.5" }
 
 # Unicast DNS-SD (PLAN-975.01): the PTR/SRV/TXT walk lives in the discovery
 # crate (`apkaudio_nmos::unicast`, whose header decides why) and this crate is
 # its caller — the fallback `registry_agent::query_base` and the facade use
 # when nobody named a registry. Discovery only; it opens no HTTP connection.
-apkaudio-nmos = { git = "https://github.com/LikeDotAudio/APK.plugin.protocol.NMOS", rev = "02981dc00534fb2967df355449eae298dd6bbcd7" }
+apkaudio-nmos = { git = "https://github.com/LikeDotAudio/APK.plugin.protocol.NMOS", rev = "0a5b27c65a39d3f68f7fc525166a84a5da05c0b3" }
