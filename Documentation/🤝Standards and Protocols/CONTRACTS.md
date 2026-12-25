@@ -1,0 +1,73 @@
+# PLUGIN.NMOS_CONTROL contracts
+
+← [Standards and Protocols](INDEX.md) · [Wiki home](../README.md) · [Repo README](../../README.md)
+
+Every contract that this code keeps. Paths are under `SRC/`.
+
+## MQTT topics
+
+| Topic | Content | Kept by |
+|---|---|---|
+| `APK.audio/System/Protocols/nmos/Device/{deviceId}/{key}` | retained, QoS 1, `role` = `Device` | `src/registry_agent.rs:134` |
+| `Discovery/nmos_device/{deviceId}` records | senders and receivers in `extra.nmos`, written by the runner | `src/device_records.rs:37` |
+| `.../nmos-control/incoming/*`, `Agent/*` | agent state and detail, retained | `src/registry_agent.rs` (`AgentReport`) |
+
+The row keys are `service`, `role`, `senders`, `receivers`, `vendor`, `api_versions`, `api_proto`, `api_auth`, `host`, `port`, `addresses`, `last_online`, plus `online_since`.
+
+A device that goes away has its subtree cleared. After `unanswered_clear_s` without an answer, all rows are cleared.
+
+## AMWA NMOS
+
+| Standard | Use | Kept by |
+|---|---|---|
+| IS-04 Query API v1.3 | read, follows `Link: rel="next"` | `src/query.rs:16` |
+| IS-04 Query subscriptions | WebSocket, `ws://` only | `src/subscription.rs` |
+| IS-05 Connection API v1.1 | `PATCH /staged`, then read `/active` | `src/connection.rs:20` |
+| BCP-002-01 | registry selection by priority | `apkaudio_nmos::unicast` |
+| IS-04-04 Testing Facade | `POST /x-nmos/testquestion/v1.0`, port 5001 | `src/facade.rs:66` |
+
+A question needs `test_type`, `question_id`, `name`, `description`, `question`, `answers` and `answer_uri` (`src/facade.rs:78`).
+
+## Exported functions
+
+`run_registry_agent`, `query_base`, `query_base_with`, `discover_query_base`; `QueryClient` (`query.rs`); `stage`, `active`, `stage_and_activate` (`connection.rs`).
+
+## Conformance file
+
+`SRC/conformance/is0404.baseline.json`: keys `suite`, `expect`. `is0404.py` exits 1 when a recorded `Pass` stops passing. `--set-baseline` writes the file.
+
+## Environment variables
+
+| Name | Meaning |
+|---|---|
+| `APK_NMOS_QUERY_URL` | full Query API base |
+| `APK_NMOS_REGISTRY_HOST`, `APK_NMOS_QUERY_PORT` | registry, port default 3211 |
+| `APK_NMOS_DNS_SERVER`, `APK_NMOS_DNS_DOMAIN` | one resolver and one domain for DNS-SD |
+| `APK_NMOS_COMPOSE` | compose file of the test rig, for `is0404.py` |
+
+An empty value is the same as unset (`src/registry_agent.rs`, `query_base_with`).
+
+## Configuration keys (`config.ini`, `[nmos-control]`)
+
+`raise` = `compose`, `enabled` (only `true`, `yes`, `on`, `1` enable), `poll_s` = 15, `unanswered_clear_s` = 300, `presence_protocols` = `nmos_device`, `presence_inactive_after_s` = 60.
+
+## Shared runner contracts
+
+The binary is built on `apk-plugin-runner` (the `APK.plugin.SDK` repository). The runner keeps these contracts for this module. File paths are those of the monorepo engine tree.
+
+| Contract | Value | Kept by |
+|---|---|---|
+| Broker | `MQTT_HOST`, `MQTT_PORT`, `APK_MQTT_USERNAME`, `APK_MQTT_PASSWORD` | `DISCOVERY.Engine/SRC/RUNNER/src/lib.rs:363` (usage text), `Docker/plugin-base.yml` |
+| Config, retained | `APK.audio/System/Protocols/nmos-control/config` (the compiled-in `config.ini` as JSON), `/status` = `online`, `/host` on a broker the bench owns | `DISCOVERY.Engine/SRC/RUNNER/src/wire.rs:181` |
+| Last will, retained | `APK.audio/System/Protocols/nmos-control/incoming/state` = `unavailable` | `DISCOVERY.Engine/SRC/RUNNER/src/wire.rs:36` |
+| Tick | `APK.audio/System/Protocols/nmos-control/incoming/telemetry`: `uptime_s`, `pid`, `last_tick_age_s`, `image_rev`, `counters` | `DISCOVERY.Engine/SRC/RUNNER/src/lib.rs:409` |
+| API description | `APK.audio/System/Protocols/nmos-control/incoming/api` (retained); asked again on `APK.audio/System/Protocols/nmos-control/outgoing/api_get` | `DISCOVERY.Engine/SRC/RUNNER/src/api.rs:262`, `wire.rs:152` |
+| Self test | `APK.audio/System/Protocols/nmos-control/outgoing/selftest` and `/outgoing/selftest_run`; the result comes back in the `incoming/` family | `DISCOVERY.Engine/SRC/RUNNER/src/wire.rs:159`, `wire.rs:337` |
+| Override | `APK_PLUGIN_CONFIG` = a `config.ini` file that replaces the compiled-in one | `DISCOVERY.Engine/SRC/RUNNER/src/group.rs:34` |
+| Watchdog | `APK_PLUGIN_STALL_SECS` (default 120), `APK_PLUGIN_DRAIN_SECS` (default 8), `APK_POD` | `DISCOVERY.Engine/SRC/RUNNER/src/lib.rs:369` |
+| Command line | no arguments runs; `--help`, `--version` print and exit; anything else exits 2 | `DISCOVERY.Engine/SRC/RUNNER/src/lib.rs:355` |
+| Disable | `enabled = false` in the module section: the process idles and reports `stub`, "disabled in config" | `DISCOVERY.Engine/SRC/RUNNER/src/lib.rs:446` |
+| Health check | `apk-plugin-health` reads the file the tick writes | `DISCOVERY.Engine/Docker/plugin-base.yml` |
+| Loopback telemetry | `GET /status` and `GET /telemetry` on `127.0.0.1:8207`; `APK_TELEMETRY_PORT` moves it, `0` turns it off | `SRC` `agent.toml` `[telemetry]`, `DISCOVERY.Engine/SRC/RUNNER/src/loopback.rs:53` |
+
+*Part of APK.audio. MIT Licence.*
