@@ -70,4 +70,26 @@ The binary is built on `apk-plugin-runner` (the `APK.plugin.SDK` repository). Th
 | Health check | `apk-plugin-health` reads the file the tick writes | `DISCOVERY.Engine/Docker/plugin-base.yml` |
 | Loopback telemetry | `GET /status` and `GET /telemetry` on `127.0.0.1:8207`; `APK_TELEMETRY_PORT` moves it, `0` turns it off | `SRC` `agent.toml` `[telemetry]`, `DISCOVERY.Engine/SRC/RUNNER/src/loopback.rs:53` |
 
+## Examples and conformance command lines
+
+| Command | Arguments and environment | Kept by |
+|---|---|---|
+| `answer_the_suite` | `[host] [port] [registry base URL]`, default `0.0.0.0` 5001 | `SRC/examples/answer_the_suite.rs:33` |
+| `route_receiver` | `<base-url> <receiver-id> [sender-id]` | `SRC/examples/route_receiver.rs:14` |
+| `walk_registry` | `[base-url] [per-page]` | `SRC/examples/walk_registry.rs:13` |
+| `watch_registry` | `[base-url] [path] [seconds]` | `SRC/examples/watch_registry.rs:21` |
+| `publish_registry` | `MQTT_HOST`, `MQTT_PORT` | `SRC/examples/publish_registry.rs:17` |
+| `conformance/is0404.py` | `--up`, `--set-baseline`, `--timeout S` | `SRC/conformance/is0404.py:240` |
+
+## Façade image
+
+`Docker/Dockerfile.facade` builds `answer_the_suite` with the context `SRC/`. It needs the BuildKit secret `apk_deps_token` for a private dependency. The container answers on port 5001 inside the `nmos` network and publishes no port.
+
+## Log lines and problem records (shared runner)
+
+| Topic | Direction | Retained | Content | Kept by (engine tree) |
+|---|---|---|---|---|
+| `APK.audio/System/Log/nmos-control/{level}` | publish | no | contract `LogLine`: every line the runner or `elog!` prints | `DISCOVERY.Engine/SRC/RUNNER/src/report.rs:5`, `:273` |
+| `APK.audio/System/Problems/nmos-control/{key}` | publish, clear | yes | contract `ProblemRecord`: raised while a fault lasts | `DISCOVERY.Engine/SRC/RUNNER/src/report.rs:177`, `:185` |
+
 *Part of APK.audio. MIT Licence.*
