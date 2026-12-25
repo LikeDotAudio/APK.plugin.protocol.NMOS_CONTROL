@@ -92,4 +92,13 @@ The binary is built on `apk-plugin-runner` (the `APK.plugin.SDK` repository). Th
 | `APK.audio/System/Log/nmos-control/{level}` | publish | no | contract `LogLine`: every line the runner or `elog!` prints | `DISCOVERY.Engine/SRC/RUNNER/src/report.rs:5`, `:273` |
 | `APK.audio/System/Problems/nmos-control/{key}` | publish, clear | yes | contract `ProblemRecord`: raised while a fault lasts | `DISCOVERY.Engine/SRC/RUNNER/src/report.rs:177`, `:185` |
 
+## Names in the source that are not contracts
+
+The source holds these names. Each one is not a contract, for the reason given.
+
+| Name | File and line | Why |
+|---|---|---|
+| `APK.audio/System/Protocols/nmos/Device/dev-1` | `SRC/src/registry_agent_tests.rs:44` | test value in unit test code: instance of pattern `APK.audio/System/Protocols/nmos/Device/<id>[/<field>]` |
+| `APK.audio/System/Protocols/nmos/Device/nmos-bridge_3218_dev-1` | `SRC/src/registry_agent_tests.rs:45` | test value in unit test code: instance of pattern `APK.audio/System/Protocols/nmos/Device/<id>[/<field>]` |
+
 *Part of APK.audio. MIT Licence.*
