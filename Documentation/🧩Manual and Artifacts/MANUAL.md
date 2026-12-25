@@ -69,7 +69,7 @@ WARNING: The example `route_receiver` writes to a device. Use it only on a mock 
 
 ## Limits
 
-- The registry is read every 15 seconds.
+- The plugin reads the registry every 15 seconds.
 - The WebSocket client uses `ws://` only.
 - The fifth conformance test is not graded on this bench.
 
